@@ -214,6 +214,23 @@ async def viva_command(update,context):
     set_viva_session(update.effective_user.id,update.effective_chat.id,topic,q)
     await update.message.reply_text(f"🎤 *Viva Q1*\n\n{q}",parse_mode="Markdown")
 
+async def eli10_command(update, context):
+    topic=" ".join(context.args).strip()
+    if not topic:
+        return await update.message.reply_text("उदाहरण: /eli10ee Photosynthesis")
+    prompt=(
+        "आप NEET Biology tutor हैं।\n"
+        f"Topic: {topic}\n"
+        "इसे 10 साल के बच्चे को समझाने जैसी बहुत आसान हिंदी में समझाओ। "
+        "जरूरी scientific terms English में bracket में दे सकते हो। "
+        "अंत में 3 छोटे revision points दो।"
+    )
+    try:
+        ans=ask_gemini(context.application.bot_data["gemini_client"],prompt)
+        await update.message.reply_text(ans[:4000])
+    except Exception:
+        await update.message.reply_text("❌ अभी explanation नहीं बन पाई। कृपया दोबारा प्रयास करें।")
+
 async def song_command(update, context):
     """Resend a Telegram audio when /song is used as a reply to that audio."""
     replied = update.message.reply_to_message if update.message else None
@@ -276,9 +293,11 @@ async def text_message(update,context):
 
 async def scheduled_quiz_job(context):
     d=context.job.data
+    seen=[]
     for _ in range(d["count"]):
         try:
-            q=create_question(context.application.bot_data["gemini_client"],d["topic"],"mcq")
+            q=create_question(context.application.bot_data["gemini_client"],d["topic"],"mcq",seen)
+            seen.append(q["question"])
             kw={"chat_id":d["chat_id"],"question":q["question"][:300],"options":q["options"],"type":"quiz","is_anonymous":False,"correct_option_id":int(q["correct_option"]),"explanation":q["explanation"][:200]}
             if d["timer"]:kw["open_period"]=d["timer"]
             msg=await context.bot.send_poll(**kw);save_poll(msg.poll.id,d["chat_id"],d["admin_id"],q["question"],int(q["correct_option"]),q["explanation"])
