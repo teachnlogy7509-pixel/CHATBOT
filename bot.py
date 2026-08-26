@@ -7,8 +7,8 @@ from gtts import gTTS
 from telegram.ext import ContextTypes,CommandHandler,MessageHandler,PollAnswerHandler,filters
 from config import ADMIN_IDS
 from database import (get_poll,get_pdfs,save_pdf,save_poll,save_schedule,get_schedules,delete_schedules,
-save_user,update_score,reset_score,mark_poll_answer_once,save_mistake,get_mistakes,save_study_plan,
-save_reminder,deactivate_reminder,set_viva_session,get_viva_session,clear_viva_session,
+save_user,update_score,reset_score,mark_poll_answer_once,save_mistake,get_mistakes,
+set_viva_session,get_viva_session,clear_viva_session,
 set_teach_session,get_teach_session,clear_teach_session,get_top_users,get_today_top)
 from leaderboard import make_leaderboard_text,make_today_text
 from quiz import ask_gemini,create_question,solve_image_doubt
@@ -35,57 +35,61 @@ async def start_command(update, context):
     await update.message.reply_text(
         "🎯 *NEET Gemini Study Bot*\n\n"
         "📝 *Quiz*\n"
-        "/quiz Biology 10\n"
-        "/assertion Genetics 5 60\n\n"
+        "/quizee Biology 10\n"
+        "/assertionee Genetics 5 60\n\n"
         "🏆 *Scores*\n"
-        "/score\n"
-        "/leaderboard\n"
-        "/today\n"
-        "/reset\n"
-        "/winner (Winner 2-line welcome speech)\n\n"
+        "/scoreee\n"
+        "/leaderboardee\n"
+        "/toptodayee\n"
+        "/resettee\n"
+        "/winneree\n\n"
         "🤖 *AI*\n"
-        "/chat <question>\n"
-        "/audio <doubt> (Voice Note Reply)\n"
-        "/motivation\n"
-        "/eli10 <topic>\n\n"
+        "/chatee <question>\n"
+        "/audioee <doubt> (Voice Note Reply)\n"
+        "/motivationee\n"
+        "/eli10ee <topic>\n\n"
         "🧠 *Smart Study*\n"
-        "/mistakes\n"
-        "/mistakequiz\n"
-        "/teach <topic>\n"
-        "/viva <topic>\n"
-        "/plan <topic> <days>\n"
-        "/remind <minutes> <text>\n"
-        "/panic <topic> <hours>\n"
-        "/flashcards <topic>\n"
-        "/survival <topic>\n\n"
+        "/mistakeee\n"
+        "/mistakequizee\n"
+        "/teachee <topic>\n"
+        "/vivaee <topic>\n"
+
+
+
+
+
         "📄 *PDF*\n"
-        "/pdfs\n\n"
+        "/pdfsee\n\n"
         "⏰ *Admin Schedule*\n"
-        "/schedule <topic> <count> HH:MM <timer>\n"
-        "/unschedule\n\n"
-        "🌅 Features: Group/Private photo doubts, Voice Note audio replies, Winner speech.",
+        "/scheduleee <topic> <count> HH:MM <timer>\n"
+        "/unscheduleee\n\n"
+        "🎵 /song — reply करें किसी Telegram audio पर, bot वही song फिर से भेज देगा।\n\n🌅 Features: Group/Private photo doubts, Voice Note audio replies, Winner speech.",
         parse_mode="Markdown"
     )
 
 async def quiz(update,context):
     args=list(context.args); topic,count,timer=parse_quiz_args(args)
-    if not topic:return await update.message.reply_text("उदाहरण: /quiz Biology 10 60")
-    for _ in range(count): await send_poll_logic(update,context,topic,"mcq",timer)
+    if not topic:return await update.message.reply_text("उदाहरण: /quizee Biology 10 60")
+    seen=[]
+    for _ in range(count): await send_poll_logic(update,context,topic,"mcq",timer,seen)
 
 async def assertion_reason(update, context):
     args = list(context.args)
     topic, count, timer = parse_quiz_args(args)
     if not topic:
-        await update.message.reply_text("उदाहरण: /assertion Genetics 5 60")
+        await update.message.reply_text("उदाहरण: /assertionee Genetics 5 60")
         return
+    seen=[]
     for _ in range(count):
-        await send_poll_logic(update, context, topic, "assertion-reason", timer)
+        await send_poll_logic(update, context, topic, "assertion-reason", timer, seen)
 
-async def send_poll_logic(update,context,topic,mode,timer=None):
+async def send_poll_logic(update,context,topic,mode,timer=None,seen=None):
     user,chat=update.effective_user,update.effective_chat; save_user(user)
     try:
-        data=create_question(context.application.bot_data["gemini_client"],topic,mode)
+        if seen is None: seen=[]
+        data=create_question(context.application.bot_data["gemini_client"],topic,mode,seen)
         q_text=data["question"] if mode=="mcq" else f"कथन (A): {data['assertion']}\n\nकारण (R): {data['reason']}"
+        seen.append(q_text)
         kw={"chat_id":chat.id,"question":q_text[:300],"options":data["options"],"type":"quiz","is_anonymous":False,
             "correct_option_id":int(data["correct_option"]),"explanation":data["explanation"][:200]}
         if timer:kw["open_period"]=timer
@@ -210,52 +214,22 @@ async def viva_command(update,context):
     set_viva_session(update.effective_user.id,update.effective_chat.id,topic,q)
     await update.message.reply_text(f"🎤 *Viva Q1*\n\n{q}",parse_mode="Markdown")
 
-async def plan_command(update,context):
-    if len(context.args)<2:return await update.message.reply_text("उदाहरण: /planee Biology 30")
+async def song_command(update, context):
+    """Resend a Telegram audio when /song is used as a reply to that audio."""
+    replied = update.message.reply_to_message if update.message else None
+    audio = replied.audio if replied else None
+    if not audio:
+        return await update.message.reply_text(
+            "🎵 /song इस्तेमाल करने के लिए किसी Telegram audio/song पर Reply करके /song लिखें।"
+        )
     try:
-        days=int(context.args[-1])
-    except ValueError:
-        return await update.message.reply_text("❌ Days संख्या में दें। उदाहरण: /planee Biology 30")
-    days=max(1,min(365,days));topic=" ".join(context.args[:-1])
-    try:
-        plan=ask_gemini(context.application.bot_data["gemini_client"],f"{topic} के लिए {days} दिनों का NEET study roadmap हिंदी में बनाओ।")
-        save_study_plan(update.effective_user.id,topic,days,plan);await update.message.reply_text(plan[:4000])
-    except Exception:await update.message.reply_text("❌ Study plan अभी नहीं बन पाया।")
-
-async def remind_command(update,context):
-    if len(context.args)<2 or not context.args[0].isdigit():return await update.message.reply_text("उदाहरण: /remindee 30 Biology revise")
-    mins=max(1,min(10080,int(context.args[0]))); text=" ".join(context.args[1:])
-    run_at=(datetime.now(IST)+timedelta(minutes=mins)).isoformat()
-    rid=save_reminder(update.effective_user.id,update.effective_chat.id,text,run_at)
-    context.job_queue.run_once(reminder_job,timedelta(minutes=mins),data={"id":rid,"chat_id":update.effective_chat.id,"text":text})
-    await update.message.reply_text(f"⏰ Reminder set: {mins} minutes.")
-
-async def reminder_job(context):
-    d=context.job.data
-    await context.bot.send_message(d["chat_id"],f"⏰ Reminder: {d['text']}")
-    deactivate_reminder(d["id"])
-
-async def eli10_command(update,context):
-    topic=" ".join(context.args).strip()
-    if not topic:return await update.message.reply_text("उदाहरण: /eli10ee Krebs Cycle")
-    try:await update.message.reply_text(ask_gemini(context.application.bot_data["gemini_client"],f"{topic} को 10 साल के बच्चे जैसा आसान हिंदी में समझाओ.")[:4000])
-    except Exception:await update.message.reply_text("❌ Explanation अभी उपलब्ध नहीं है।")
-
-async def panic_command(update,context):
-    if len(context.args)<2:return await update.message.reply_text("उदाहरण: /panicee Biology 2")
-    hours=context.args[-1];topic=" ".join(context.args[:-1])
-    try:await update.message.reply_text(ask_gemini(context.application.bot_data["gemini_client"],f"{hours} hours में {topic} का high-yield NEET revision plan हिंदी में बनाओ.")[:4000])
-    except Exception:await update.message.reply_text("❌ Panic plan अभी उपलब्ध नहीं है।")
-
-async def flashcards_command(update,context):
-    topic=" ".join(context.args).strip()
-    if not topic:return await update.message.reply_text("उदाहरण: /flashcardsee Cell")
-    try:await update.message.reply_text(ask_gemini(context.application.bot_data["gemini_client"],f"{topic} के 10 NEET flashcards हिंदी में बनाओ. Q/A format.")[:4000])
-    except Exception:await update.message.reply_text("❌ Flashcards अभी उपलब्ध नहीं हैं।")
-
-async def survival_command(update,context):
-    topic=" ".join(context.args).strip() or "Biology"
-    await update.message.reply_text(f"🛡️ Survival Mode started!\nTopic: {topic}\nआगे normal quiz flow में questions भेजे जा सकते हैं।")
+        await context.bot.send_audio(
+            chat_id=update.effective_chat.id,
+            audio=audio.file_id,
+            caption=audio.file_name or "🎵 Song"
+        )
+    except Exception:
+        await update.message.reply_text("❌ Song भेजने में समस्या आई।")
 
 async def photo_message(update, context):
     chat = update.effective_chat
@@ -378,29 +352,25 @@ def register_handlers(app):
     hs=[
       CommandHandler(["start","startee"],start_command),
       CommandHandler(["help","helpee"],start_command),
-      CommandHandler(["quiz","quizee"],quiz),
-      CommandHandler(["assertion","assertionee"],assertion_reason),
-      CommandHandler(["score","scoreee"],score_command),
-      CommandHandler(["leaderboard","leaderboardee"],leaderboard_command),
-      CommandHandler(["today","toptodayee"],today_command),
-      CommandHandler(["reset","resettee"],reset_command),
-      CommandHandler(["chat","chatee"],chat_command),
-      CommandHandler("audio",audio_doubt_command),
-      CommandHandler(["motivation","motivationee"],motivation_command),
-      CommandHandler(["winner","winneree"],winner_command),
-      CommandHandler(["mistakes","mistakeee"],mistakes_command),
-      CommandHandler(["mistakequiz","mistakequizee"],mistake_quiz_command),
-      CommandHandler(["teach","teachee"],teach_command),
-      CommandHandler(["viva","vivaee"],viva_command),
-      CommandHandler(["plan","planee"],plan_command),
-      CommandHandler(["remind","remindee"],remind_command),
-      CommandHandler(["eli10","eli10ee"],eli10_command),
-      CommandHandler(["panic","panicee"],panic_command),
-      CommandHandler(["flashcards","flashcardsee"],flashcards_command),
-      CommandHandler(["survival","survivalee"],survival_command),
-      CommandHandler(["pdfs","pdfsee"],pdfs_command),
-      CommandHandler(["schedule","scheduleee"],schedule_command),
-      CommandHandler(["unschedule","unscheduleee"],unschedule_command)
+      CommandHandler("quizee",quiz),
+      CommandHandler("assertionee",assertion_reason),
+      CommandHandler("scoreee",score_command),
+      CommandHandler("leaderboardee",leaderboard_command),
+      CommandHandler("toptodayee",today_command),
+      CommandHandler("resettee",reset_command),
+      CommandHandler("chatee",chat_command),
+      CommandHandler("audioee",audio_doubt_command),
+      CommandHandler("motivationee",motivation_command),
+      CommandHandler("winneree",winner_command),
+      CommandHandler("mistakeee",mistakes_command),
+      CommandHandler("mistakequizee",mistake_quiz_command),
+      CommandHandler("teachee",teach_command),
+      CommandHandler("vivaee",viva_command),
+      CommandHandler("eli10ee",eli10_command),
+      CommandHandler("pdfsee",pdfs_command),
+      CommandHandler("scheduleee",schedule_command),
+      CommandHandler("unscheduleee",unschedule_command),
+      CommandHandler("song",song_command)
     ]
     for h in hs:app.add_handler(h)
     app.add_handler(PollAnswerHandler(poll_answer))
