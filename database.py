@@ -62,7 +62,19 @@ def setup_database():
       user_id INTEGER PRIMARY KEY, topic TEXT NOT NULL, best_streak INTEGER DEFAULT 0,
       updated_at TEXT NOT NULL
     );
+    CREATE TABLE IF NOT EXISTS daily_scores(
+      user_id INTEGER NOT NULL,
+      score_date TEXT NOT NULL,
+      score INTEGER DEFAULT 0,
+      correct INTEGER DEFAULT 0,
+      attempted INTEGER DEFAULT 0,
+      PRIMARY KEY(user_id, score_date)
+    );
     """)
+    # Safe migrations for databases created by older versions.
+    columns = {row[1] for row in c.execute("PRAGMA table_info(users)").fetchall()}
+    if "last_active" not in columns:
+        c.execute("ALTER TABLE users ADD COLUMN last_active TEXT")
     c.commit(); c.close()
 
 def save_user(user):
@@ -79,8 +91,16 @@ def update_score(user, points, was_correct):
     last=(row["last_study_date"] if row else None)
     if last!=today: streak=streak+1 if last else 1
     c.execute("""UPDATE users SET total_score=total_score+?, attempted=attempted+1,
-      correct=correct+?, streak=?, last_study_date=?, xp=xp+? WHERE user_id=?""",
-      (points,1 if was_correct else 0,streak,today,10 if was_correct else 0,user.id))
+      correct=correct+?, streak=?, last_study_date=?, xp=xp+?, last_active=? WHERE user_id=?""",
+      (points,1 if was_correct else 0,streak,today,10 if was_correct else 0,
+       datetime.now(timezone.utc).isoformat(),user.id))
+    c.execute("""INSERT INTO daily_scores(user_id,score_date,score,correct,attempted)
+      VALUES(?,?,?,?,1)
+      ON CONFLICT(user_id,score_date) DO UPDATE SET
+        score=score+excluded.score,
+        correct=correct+excluded.correct,
+        attempted=attempted+1""",
+      (user.id,today,points,1 if was_correct else 0))
     c.commit(); c.close()
 
 def reset_score(user_id):
@@ -135,7 +155,15 @@ def get_top_users(limit=10):
       WHERE attempted>0 ORDER BY total_score DESC,correct DESC LIMIT ?""",(limit,)).fetchall(); c.close(); return rows
 
 def get_today_top(limit=10):
-    return get_top_users(limit)
+    c=database()
+    today=datetime.now(timezone.utc).date().isoformat()
+    rows=c.execute("""SELECT u.name, d.score AS total_score, d.correct, d.attempted,
+      u.streak, u.xp
+      FROM daily_scores d JOIN users u ON u.user_id=d.user_id
+      WHERE d.score_date=? AND d.attempted>0
+      ORDER BY d.score DESC, d.correct DESC LIMIT ?""",(today,limit)).fetchall()
+    c.close()
+    return rows
 
 def save_study_plan(user_id,topic,days,plan_text):
     c=database(); c.execute("INSERT INTO study_plans(user_id,topic,days,plan_text,created_at) VALUES(?,?,?,?,?)",(user_id,topic,days,plan_text,datetime.now(timezone.utc).isoformat())); c.commit(); c.close()

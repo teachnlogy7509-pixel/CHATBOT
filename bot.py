@@ -1,5 +1,6 @@
 import os
 import re
+import logging
 from datetime import datetime,time,timedelta
 from zoneinfo import ZoneInfo
 from gtts import gTTS
@@ -12,6 +13,7 @@ set_teach_session,get_teach_session,clear_teach_session,get_top_users,get_today_
 from leaderboard import make_leaderboard_text,make_today_text
 from quiz import ask_gemini,create_question,solve_image_doubt
 IST=ZoneInfo("Asia/Kolkata"); DEFAULT_POLL_TIMER=60
+logger = logging.getLogger(__name__)
 
 def parse_quiz_args(args):
     nums=[]
@@ -33,48 +35,48 @@ async def start_command(update, context):
     await update.message.reply_text(
         "🎯 *NEET Gemini Study Bot*\n\n"
         "📝 *Quiz*\n"
-        "/quizee Biology 10\n"
-        "/assertionee Genetics 5 60\n\n"
+        "/quiz Biology 10\n"
+        "/assertion Genetics 5 60\n\n"
         "🏆 *Scores*\n"
-        "/scoreee\n"
-        "/leaderboardee\n"
-        "/toptodayee\n"
-        "/resettee\n"
-        "/winneree (Winner 2-line welcome speech)\n\n"
+        "/score\n"
+        "/leaderboard\n"
+        "/today\n"
+        "/reset\n"
+        "/winner (Winner 2-line welcome speech)\n\n"
         "🤖 *AI*\n"
-        "/chatee <question>\n"
+        "/chat <question>\n"
         "/audio <doubt> (Voice Note Reply)\n"
-        "/motivationee\n"
-        "/eli10ee <topic>\n\n"
+        "/motivation\n"
+        "/eli10 <topic>\n\n"
         "🧠 *Smart Study*\n"
-        "/mistakeee\n"
-        "/mistakequizee\n"
-        "/teachee <topic>\n"
-        "/vivaee <topic>\n"
-        "/planee <topic> <days>\n"
-        "/remindee <minutes> <text>\n"
-        "/panicee <topic> <hours>\n"
-        "/flashcardsee <topic>\n"
-        "/survivalee <topic>\n\n"
+        "/mistakes\n"
+        "/mistakequiz\n"
+        "/teach <topic>\n"
+        "/viva <topic>\n"
+        "/plan <topic> <days>\n"
+        "/remind <minutes> <text>\n"
+        "/panic <topic> <hours>\n"
+        "/flashcards <topic>\n"
+        "/survival <topic>\n\n"
         "📄 *PDF*\n"
-        "/pdfsee\n\n"
+        "/pdfs\n\n"
         "⏰ *Admin Schedule*\n"
-        "/scheduleee <topic> <count> HH:MM <timer>\n"
-        "/unscheduleee\n\n"
+        "/schedule <topic> <count> HH:MM <timer>\n"
+        "/unschedule\n\n"
         "🌅 Features: Group/Private photo doubts, Voice Note audio replies, Winner speech.",
         parse_mode="Markdown"
     )
 
 async def quiz(update,context):
     args=list(context.args); topic,count,timer=parse_quiz_args(args)
-    if not topic:return await update.message.reply_text("उदाहरण: /quizee Biology 10 60")
+    if not topic:return await update.message.reply_text("उदाहरण: /quiz Biology 10 60")
     for _ in range(count): await send_poll_logic(update,context,topic,"mcq",timer)
 
 async def assertion_reason(update, context):
     args = list(context.args)
     topic, count, timer = parse_quiz_args(args)
     if not topic:
-        await update.message.reply_text("उदाहरण: /assertionee Genetics 5 60")
+        await update.message.reply_text("उदाहरण: /assertion Genetics 5 60")
         return
     for _ in range(count):
         await send_poll_logic(update, context, topic, "assertion-reason", timer)
@@ -89,7 +91,9 @@ async def send_poll_logic(update,context,topic,mode,timer=None):
         if timer:kw["open_period"]=timer
         msg=await context.bot.send_poll(**kw)
         save_poll(msg.poll.id,chat.id,user.id,q_text,int(data["correct_option"]),data["explanation"])
-    except Exception: await update.message.reply_text("❌ अभी Gemini से प्रश्न नहीं बन पाया।")
+    except Exception as exc:
+        logger.exception("Quiz/poll generation failed for topic=%s mode=%s", topic, mode)
+        await update.message.reply_text(f"❌ प्रश्न नहीं बन पाया। Error: {str(exc)[:300]}")
 
 async def poll_answer(update,context):
     a=update.poll_answer; p=get_poll(a.poll_id)
@@ -208,7 +212,11 @@ async def viva_command(update,context):
 
 async def plan_command(update,context):
     if len(context.args)<2:return await update.message.reply_text("उदाहरण: /planee Biology 30")
-    days=int(context.args[-1]);topic=" ".join(context.args[:-1])
+    try:
+        days=int(context.args[-1])
+    except ValueError:
+        return await update.message.reply_text("❌ Days संख्या में दें। उदाहरण: /planee Biology 30")
+    days=max(1,min(365,days));topic=" ".join(context.args[:-1])
     try:
         plan=ask_gemini(context.application.bot_data["gemini_client"],f"{topic} के लिए {days} दिनों का NEET study roadmap हिंदी में बनाओ।")
         save_study_plan(update.effective_user.id,topic,days,plan);await update.message.reply_text(plan[:4000])
@@ -217,7 +225,8 @@ async def plan_command(update,context):
 async def remind_command(update,context):
     if len(context.args)<2 or not context.args[0].isdigit():return await update.message.reply_text("उदाहरण: /remindee 30 Biology revise")
     mins=max(1,min(10080,int(context.args[0]))); text=" ".join(context.args[1:])
-    rid=save_reminder(update.effective_user.id,update.effective_chat.id,text,datetime.utcnow().isoformat())
+    run_at=(datetime.now(IST)+timedelta(minutes=mins)).isoformat()
+    rid=save_reminder(update.effective_user.id,update.effective_chat.id,text,run_at)
     context.job_queue.run_once(reminder_job,timedelta(minutes=mins),data={"id":rid,"chat_id":update.effective_chat.id,"text":text})
     await update.message.reply_text(f"⏰ Reminder set: {mins} minutes.")
 
@@ -329,7 +338,9 @@ async def schedule_command(update,context):
     topic,count,hour,minute,timer=parsed
     sid=save_schedule(update.effective_chat.id,update.effective_user.id,topic,count,hour,minute,timer)
     add_schedule_job(context.application,{"id":sid,"chat_id":update.effective_chat.id,"admin_id":update.effective_user.id,"topic":topic,"count":count,"question_count":count,"hour":hour,"minute":minute,"timer":timer,"timer_seconds":timer})
-    add_motivation_job(context.application,update.effective_chat.id)
+    # Keep one morning-motivation job per chat.
+    if not any(j.name == f"motivation_{update.effective_chat.id}" for j in context.application.job_queue.jobs()):
+        add_motivation_job(context.application,update.effective_chat.id)
     await update.message.reply_text("✅ Daily schedule saved.",parse_mode="Markdown")
 
 async def unschedule_command(update,context):
@@ -337,14 +348,20 @@ async def unschedule_command(update,context):
         await update.message.reply_text("⚠️ केवल Admin.")
         return
     delete_schedules(update.effective_chat.id,update.effective_user.id)
-    for job in context.job_queue.jobs():
-        if job.name and job.name.startswith("schedule_") and job.data.get("chat_id")==update.effective_chat.id:
+    for job in context.application.job_queue.jobs():
+        if job.name and (
+            (job.name.startswith("schedule_") and job.data.get("chat_id")==update.effective_chat.id)
+            or job.name == f"motivation_{update.effective_chat.id}"
+        ):
             job.schedule_removal()
     await update.message.reply_text("✅ Daily schedule removed.")
 
 def restore_schedules(app):
-    for row in get_schedules():add_schedule_job(app,row)
-    for row in get_schedules():add_motivation_job(app,row["chat_id"])
+    rows=get_schedules()
+    for row in rows:
+        add_schedule_job(app,row)
+    for chat_id in {row["chat_id"] for row in rows}:
+        add_motivation_job(app,chat_id)
 
 async def pdf_upload(update,context):
     user,doc=update.effective_user,update.effective_message.document
@@ -359,18 +376,31 @@ async def pdfs_command(update,context):
 
 def register_handlers(app):
     hs=[
-      CommandHandler("startee",start_command),CommandHandler("helpee",start_command),
-      CommandHandler("quizee",quiz),CommandHandler("assertionee",assertion_reason),CommandHandler("scoreee",score_command),
-      CommandHandler("leaderboardee",leaderboard_command),CommandHandler("toptodayee",today_command),
-      CommandHandler("resettee",reset_command),CommandHandler("chatee",chat_command),
+      CommandHandler(["start","startee"],start_command),
+      CommandHandler(["help","helpee"],start_command),
+      CommandHandler(["quiz","quizee"],quiz),
+      CommandHandler(["assertion","assertionee"],assertion_reason),
+      CommandHandler(["score","scoreee"],score_command),
+      CommandHandler(["leaderboard","leaderboardee"],leaderboard_command),
+      CommandHandler(["today","toptodayee"],today_command),
+      CommandHandler(["reset","resettee"],reset_command),
+      CommandHandler(["chat","chatee"],chat_command),
       CommandHandler("audio",audio_doubt_command),
-      CommandHandler("motivationee",motivation_command),CommandHandler("winneree",winner_command),CommandHandler("mistakeee",mistakes_command),
-      CommandHandler("mistakequizee",mistake_quiz_command),CommandHandler("teachee",teach_command),
-      CommandHandler("vivaee",viva_command),CommandHandler("planee",plan_command),
-      CommandHandler("remindee",remind_command),CommandHandler("eli10ee",eli10_command),
-      CommandHandler("panicee",panic_command),CommandHandler("flashcardsee",flashcards_command),
-      CommandHandler("survivalee",survival_command),CommandHandler("pdfsee",pdfs_command),
-      CommandHandler("scheduleee",schedule_command),CommandHandler("unscheduleee",unschedule_command)
+      CommandHandler(["motivation","motivationee"],motivation_command),
+      CommandHandler(["winner","winneree"],winner_command),
+      CommandHandler(["mistakes","mistakeee"],mistakes_command),
+      CommandHandler(["mistakequiz","mistakequizee"],mistake_quiz_command),
+      CommandHandler(["teach","teachee"],teach_command),
+      CommandHandler(["viva","vivaee"],viva_command),
+      CommandHandler(["plan","planee"],plan_command),
+      CommandHandler(["remind","remindee"],remind_command),
+      CommandHandler(["eli10","eli10ee"],eli10_command),
+      CommandHandler(["panic","panicee"],panic_command),
+      CommandHandler(["flashcards","flashcardsee"],flashcards_command),
+      CommandHandler(["survival","survivalee"],survival_command),
+      CommandHandler(["pdfs","pdfsee"],pdfs_command),
+      CommandHandler(["schedule","scheduleee"],schedule_command),
+      CommandHandler(["unschedule","unscheduleee"],unschedule_command)
     ]
     for h in hs:app.add_handler(h)
     app.add_handler(PollAnswerHandler(poll_answer))
