@@ -18,7 +18,7 @@ def install(app):
     run("CREATE TABLE IF NOT EXISTS student_photos(uid INTEGER PRIMARY KEY,file_id TEXT NOT NULL)")
     run("CREATE TABLE IF NOT EXISTS shared_photos(chat INTEGER,uid INTEGER,PRIMARY KEY(chat,uid))")
     app.add_handler(CommandHandler("mycard",mycard))
-    app.add_handler(CommandHandler("removephoto",removephoto))
+    app.add_handler(CommandHandler("changephoto",changephoto))
     app.add_handler(CallbackQueryHandler(photo_choice,pattern=r"^student:(card|doubt)$"))
     app.add_handler(CommandHandler("cardphoto", cardphoto))
 
@@ -30,7 +30,7 @@ async def choose_photo(message):
     ]])
     await message.reply_text(
         "इस फोटो से क्या करना है? Gold Card के लिए सिर्फ अपनी फोटो चुनें। "
-        "बॉट उसका Telegram file ID याद रखेगा। ग्रुप में दिखाने के लिए अलग अनुमति देनी होगी।",
+        "नई फोटो पुरानी की जगह लेगी। जिन ग्रुप में आपने अपलोड वाली फोटो चुनी है, वहाँ अगले विजेता कार्ड पर भी यही फोटो आएगी।",
         reply_markup=keyboard, do_quote=True)
 
 
@@ -55,8 +55,7 @@ async def photo_choice(update, context):
         data = await download(context.bot,size.file_id)
         card = await student_image(user,data)
         run("INSERT OR REPLACE INTO student_photos VALUES(?,?)",(user.id,size.file_id))
-        run("DELETE FROM shared_photos WHERE uid=?",(user.id,))
-        await prompt.edit_text("✅ फोटो सेव हुई। /mycard से फिर देखें। /removephoto से हटाएँ। "
+        await prompt.edit_text("✅ फोटो सेव हुई। /mycard से फिर देखें। /changephoto से बदलें। "
                                "विजेता कार्ड में यही फोटो दिखाने के लिए उस ग्रुप में /cardphoto upload भेजें।")
         await prompt.reply_photo(photo=card,caption="👑 "+display_name(user.full_name)+" • NEET Student")
     except Exception:
@@ -92,31 +91,30 @@ async def mycard(update,context):
         await update.message.reply_text("कार्ड नहीं बन पाया। कृपया फोटो दोबारा भेजें।")
 
 
-async def removephoto(update,context):
-    if update.effective_chat.type!="private":
-        return await update.message.reply_text("अपनी फोटो हटाने के लिए बॉट को DM करें।")
-    for table in ("shared_photos","student_photos"):
-        run(f"DELETE FROM {table} WHERE uid=?",(update.effective_user.id,))
-    await update.message.reply_text("अपलोड की गई फोटो का लिंक और उसकी ग्रुप अनुमतियाँ हट गईं। पुराने मैसेज और कार्ड बने रहेंगे।")
+async def changephoto(update,context):
+    await update.message.reply_text(
+        "बॉट की निजी चैट में नई फोटो भेजकर 👑 मेरा Gold Card चुनें। "
+        "तब तक पुरानी फोटो रहेगी। /mycard से अपना कार्ड देखें।")
 
 
 async def cardphoto(update, context):
+    if context.args == ["change"] or update.effective_chat.type == "private":
+        return await changephoto(update,context)
     args = (update.effective_chat.id, update.effective_user.id)
     if context.args == ["upload"]:
         if not run("SELECT 1 FROM student_photos WHERE uid=?", (args[1],)):
-            return await update.message.reply_text("पहले बॉट को DM में अपनी फोटो भेजकर Gold Card चुनें।")
+            return await changephoto(update,context)
         run("DELETE FROM card_consent WHERE chat=? AND uid=?",args)
         run("INSERT OR IGNORE INTO shared_photos VALUES(?,?)",args)
-    elif context.args in (["on"],["off"]):
+    elif context.args in (["on"],["profile"]):
         run("DELETE FROM shared_photos WHERE chat=? AND uid=?",args)
-        run("DELETE FROM card_consent WHERE chat=? AND uid=?",args)
-        if context.args == ["on"]:
-            run("INSERT OR IGNORE INTO card_consent VALUES(?,?)",args)
+        run("INSERT OR IGNORE INTO card_consent VALUES(?,?)",args)
     shared = run("SELECT 1 FROM shared_photos WHERE chat=? AND uid=?",args)
     profile = run("SELECT 1 FROM card_consent WHERE chat=? AND uid=?",args)
-    status = "अपलोड की गई फोटो" if shared else "Telegram प्रोफ़ाइल" if profile else "OFF"
-    await update.message.reply_text("इस चैट के विजेता कार्ड की फोटो: "+status+
-        "\n/cardphoto upload • DM वाली फोटो\n/cardphoto on • Telegram प्रोफ़ाइल\n/cardphoto off • बंद")
+    status = "अपलोड की गई फोटो" if shared else "Telegram प्रोफ़ाइल" if profile else "अभी फोटो नहीं चुनी है"
+    await update.message.reply_text("इस ग्रुप के विजेता कार्ड की फोटो: "+status+
+        "\n/cardphoto upload • DM वाली फोटो और आगे उसके बदलाव"+
+        "\n/cardphoto profile • Telegram प्रोफ़ाइल\n/changephoto • फोटो बदलें")
 
 
 async def portrait(bot, chat, uid):
@@ -193,13 +191,16 @@ def render(row, photo=None, student=False):
     if photo:
         try:
             with Image.open(BytesIO(photo)) as src:
+                if student and src.width*src.height>4000000:
+                    raise ValueError("Photo too large")
                 if src.width*src.height<=4000000:
                     pic=ImageOps.fit(src.convert("RGB"),(242,242))
                     mask=Image.new("L",pic.size)
                     ImageDraw.Draw(mask).ellipse((0,0,241,241),fill=255)
                     image.paste(pic,(97,175),mask)
         except (OSError,ValueError,Image.DecompressionBombError):
-            pass
+            if student:
+                raise
     d.polygon([(174,163),(166,125),(192,143),(218,113),(244,143),(270,125),(262,163)],fill=gold)
     d.rounded_rectangle((119,402,317,450),22,fill=gold)
     label(218,426,f"LVL {1+row['xp']//100}" if student else "RANK  01",25,"#131719","mm")

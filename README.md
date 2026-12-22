@@ -1,6 +1,6 @@
 # NEET Gemini Study Bot
 
-Send a photo privately to choose Gold Card or AI Doubt. Only the latter submits the photo for AI analysis. /mycard works for all students even without a quiz. SQLite stores the Telegram file ID, not image bytes. /removephoto removes this reference and upload permissions, not previous messages or backups. /winner posts the first-place card in the current chat. /cardphoto upload allows your selected upload there, /cardphoto on allows your Telegram profile instead and /cardphoto off disables both. A new upload clears its sharing permissions.
+Send a photo privately and choose Gold Card or AI Doubt. /changephoto shows how to replace your card picture. Only the AI Doubt option submits the image for AI analysis. SQLite stores the Telegram file ID. /mycard shows your personal card. In each group, /cardphoto upload selects your current and future uploads for /winner. /cardphoto profile switches to the Telegram profile picture. Previously posted cards remain unchanged.
 
 RATHOD  •  NEET STUDY BOT
 
@@ -21,8 +21,8 @@ RATHOD  •  NEET STUDY BOT
 /toptoday — आज की रैंकिंग
 /weekly — इस हफ़्ते की रैंकिंग
 /mycard — DM में अपना गोल्ड कार्ड देखें या फोटो भेजें
-/removephoto — DM से अपनी सेव की गई फोटो हटाएँ
-/cardphoto — upload • DM फोटो, on • प्रोफ़ाइल, off • बंद
+/changephoto — DM में नई फोटो भेजें और मेरा Gold Card चुनें
+/cardphoto — ग्रुप में upload या profile से फोटो चुनें
 /mistake — अपनी गलतियाँ
 /mistakequiz — गलतियों का अभ्यास
 /reset — सावधान • अपने अंक, XP और गलतियाँ मिटाएँ

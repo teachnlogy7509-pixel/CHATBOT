@@ -36,6 +36,7 @@ class WinnerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("Test",args["caption"])
         with Image.open(io.BytesIO(args["photo"])) as image:
             self.assertEqual(image.size,(1120,680))
+        self.u.effective_chat.type="group"
         self.ctx.args=["on"]
         await winner.cardphoto(self.u,self.ctx)
         self.ctx.bot.get_user_profile_photos.side_effect=RuntimeError()
@@ -45,7 +46,7 @@ class WinnerTests(unittest.IsolatedAsyncioTestCase):
         self.ctx.args=["off"]
         await winner.cardphoto(self.u,self.ctx)
         self.assertIsNone(await winner.portrait(self.ctx.bot,12,user.id))
-        self.ctx.bot.get_user_profile_photos.assert_awaited_once()
+        self.assertEqual(self.ctx.bot.get_user_profile_photos.await_count,2)
 
     async def test_admin_only(self):
         with patch.object(bot,"ADMIN_IDS",set()):
@@ -75,15 +76,24 @@ class WinnerTests(unittest.IsolatedAsyncioTestCase):
             with Image.open(io.BytesIO(card)) as picture:
                 self.assertGreater(picture.getpixel((218,296))[0],230)
             self.assertIsNone(await winner.portrait(None,-10,user.id))
+            self.u.effective_chat.type="group"
             self.u.effective_chat.id=-10
             self.ctx.args=["upload"]
             await winner.cardphoto(self.u,self.ctx)
             self.assertEqual(await winner.portrait(None,-10,user.id),source.getvalue())
             self.assertIsNone(await winner.portrait(None,-11,user.id))
+            original.photo[0].file_id="replacement"
             await winner.photo_choice(self.u,self.ctx)
-            self.assertIsNone(await winner.portrait(None,-10,user.id))
-            await winner.removephoto(self.u,self.ctx)
-            self.assertFalse(winner.run("SELECT * FROM student_photos"))
+            self.assertEqual(await winner.portrait(None,-10,user.id),source.getvalue())
+            self.assertIsNone(await winner.portrait(None,-11,user.id))
+            self.assertEqual(winner.run("SELECT file_id FROM student_photos")[0][0],"replacement")
+            self.ctx.args=["off"]
+            await winner.cardphoto(self.u,self.ctx)
+            self.assertEqual(await winner.portrait(None,-10,user.id),source.getvalue())
+            original.photo[0].file_id="invalid"
+            with patch.object(winner,"download",return_value=b"invalid"):
+                await winner.photo_choice(self.u,self.ctx)
+            self.assertEqual(winner.run("SELECT file_id FROM student_photos")[0][0],"replacement")
 
     async def test_photo_choice(self):
         self.u.message.photo=[1]
