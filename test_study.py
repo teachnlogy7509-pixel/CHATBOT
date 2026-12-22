@@ -46,6 +46,7 @@ class StudyTests(unittest.IsolatedAsyncioTestCase):
         self.u.effective_user.id=1
         await study.membership(self.u,self.ctx)
         self.u.effective_user.id=12
+        self.ctx.args=["Genetics"]
         with patch.object(bot,"send_poll_logic",new=AsyncMock(return_value=True)) as send:
             await study.proquiz(self.u,self.ctx)
             self.assertEqual(send.await_count,5)

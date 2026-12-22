@@ -83,9 +83,13 @@ async def proquiz(update, context):
         return await update.message.reply_text("यह क्विज़ केवल VIP के लिए है। /vip")
     if update.effective_chat.type != "private":
         return await update.message.reply_text("VIP क्विज़ बॉट की निजी चैट में शुरू करें।")
-    topic = " ".join(context.args) or "Biology"
+    args = list(context.args)
+    count = 5
+    if args and args[-1].isdecimal() and len(args[-1]) <= 4:
+        count = max(1, min(50, int(args.pop())))
+    topic = " ".join(args) or "Biology"
     seen = []
-    for _ in range(5):
+    for _ in range(count):
         if not await send_poll_logic(update, context, "Advanced NEET: "+topic, "assertion-reason", 60, seen):
             break
 
