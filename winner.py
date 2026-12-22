@@ -6,7 +6,7 @@ import unicodedata
 from datetime import datetime
 
 from telegram import InlineKeyboardButton, InlineKeyboardMarkup
-from telegram.ext import CommandHandler, CallbackQueryHandler
+from telegram.ext import CommandHandler, CallbackQueryHandler, MessageHandler, filters
 from study import IST, run
 
 log = logging.getLogger(__name__)
@@ -18,6 +18,8 @@ def install(app):
     run("CREATE TABLE IF NOT EXISTS student_photos(uid INTEGER PRIMARY KEY,file_id TEXT NOT NULL)")
     run("CREATE TABLE IF NOT EXISTS shared_photos(chat INTEGER,uid INTEGER,PRIMARY KEY(chat,uid))")
     app.add_handler(CommandHandler("mycard",mycard))
+    app.add_handler(MessageHandler(filters.ChatType.PRIVATE & filters.Regex(r"(?i)^/my\s+card\s*$"),mycard))
+    app.add_handler(CommandHandler("cardprofile",cardprofile))
     app.add_handler(CommandHandler("changephoto",changephoto))
     app.add_handler(CallbackQueryHandler(photo_choice,pattern=r"^student:(card|doubt)$"))
     app.add_handler(CommandHandler("cardphoto", cardphoto))
@@ -56,7 +58,7 @@ async def photo_choice(update, context):
         card = await student_image(user,data)
         run("INSERT OR REPLACE INTO student_photos VALUES(?,?)",(user.id,size.file_id))
         await prompt.edit_text("✅ फोटो सेव हुई। /mycard से फिर देखें। /changephoto से बदलें। "
-                               "विजेता कार्ड में यही फोटो दिखाने के लिए उस ग्रुप में /cardphoto upload भेजें।")
+                               "अपना फोटो कार्ड ग्रुप में दिखाने के लिए वहाँ /cardprofile भेजें।")
         await prompt.reply_photo(photo=card,caption="👑 "+display_name(user.full_name)+" • NEET Student")
     except Exception:
         log.warning("Unable to deliver private card")
@@ -76,19 +78,40 @@ async def student_image(user,data):
 
 
 async def mycard(update,context):
-    if update.effective_chat.type!="private":
-        return await update.message.reply_text("अपना कार्ड देखने के लिए बॉट को DM करें।")
+    if update.effective_chat.type != "private":
+        return await update.message.reply_text("फोटो के लिए बॉट को DM में /mycard भेजें। अपना कार्ड यहाँ दिखाने के लिए /cardprofile भेजें।")
+    await show_student_card(update,context,private=True)
+
+
+async def cardprofile(update,context):
+    if update.effective_chat.type not in ("group","supergroup"):
+        return await update.message.reply_text("अपना कार्ड यहाँ /mycard से देखें। ग्रुप में दिखाने के लिए वहाँ /cardprofile भेजें।")
+    if not update.effective_user or update.message.sender_chat or update.effective_user.is_bot:
+        return await update.message.reply_text("अपनी निजी Telegram प्रोफ़ाइल से /cardprofile भेजें।")
+    if context.args:
+        return await update.message.reply_text("अपना कार्ड दिखाने के लिए सिर्फ /cardprofile भेजें।")
+    await show_student_card(update,context,private=False)
+
+
+async def show_student_card(update,context,private):
     user=update.effective_user
     rows=run("SELECT file_id FROM student_photos WHERE uid=?",(user.id,))
+    if not rows:
+        if private:
+            return await update.message.reply_text(
+                "📸 इसी चैट में अपनी फोटो भेजें और 👑 मेरा Gold Card चुनें। "
+                "फिर जिस ग्रुप में अपनी फोटो, नाम और कुल स्कोर दिखाना हो, वहाँ /cardprofile भेजें।")
+        return await update.message.reply_text(
+            "पहले बॉट के DM में /mycard भेजकर फोटो लगाएँ। फिर यहाँ /cardprofile भेजें।")
     try:
-        data=await download(context.bot,rows[0][0]) if rows else None
+        data=await download(context.bot,rows[0][0])
         card=await student_image(user,data)
         caption="👑 "+display_name(user.full_name)+" • NEET Student"
-        if not rows:
-            caption+="\nअपनी फोटो जोड़ने के लिए इसी चैट में फोटो भेजें।"
+        if private:
+            caption+="\nनई फोटो के लिए /changephoto भेजें। ग्रुप में अपना कार्ड दिखाने के लिए /cardprofile भेजें।"
         await update.message.reply_photo(photo=card,caption=caption)
     except Exception:
-        await update.message.reply_text("कार्ड नहीं बन पाया। कृपया फोटो दोबारा भेजें।")
+        await update.message.reply_text("कार्ड नहीं बन पाया। बॉट के DM में /mycard भेजकर फोटो फिर से लगाएँ।")
 
 
 async def changephoto(update,context):
