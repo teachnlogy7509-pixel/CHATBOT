@@ -112,5 +112,5 @@ async def daily(update, context):
 def install(app):
     setup()
     for command, handler in (("vip",membership), ("proquiz",proquiz), ("level",level),
-                             ("attendance",attendance), ("weekly",weekly), ("daily",daily)):
+                             ("attendance",attendance), ("daily",daily)):
         app.add_handler(CommandHandler(command, handler))

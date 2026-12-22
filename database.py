@@ -85,27 +85,41 @@ def save_user(user):
       (user.id,user.full_name,user.username))
     c.commit(); c.close()
 
-def update_score(user, points, was_correct):
+def update_score(user, points, was_correct, poll_id=None, chat_id=None):
     save_user(user); c=database(); today=datetime.now(ZoneInfo("Asia/Kolkata")).date().isoformat()
-    row=c.execute("SELECT streak,last_study_date,xp FROM users WHERE user_id=?",(user.id,)).fetchone()
-    streak=(row["streak"] if row else 0)
-    last=(row["last_study_date"] if row else None)
-    if last!=today: streak=streak+1 if last else 1
-    c.execute("""UPDATE users SET total_score=total_score+?, attempted=attempted+1,
-      correct=correct+?, streak=?, last_study_date=?, xp=xp+?, last_active=? WHERE user_id=?""",
-      (points,1 if was_correct else 0,streak,today,10 if was_correct else 0,
-       datetime.now(timezone.utc).isoformat(),user.id))
-    c.execute("""INSERT INTO daily_scores(user_id,score_date,score,correct,attempted)
-      VALUES(?,?,?,?,1)
-      ON CONFLICT(user_id,score_date) DO UPDATE SET
-        score=score+excluded.score,
-        correct=correct+excluded.correct,
-        attempted=attempted+1""",
-      (user.id,today,points,1 if was_correct else 0))
-    c.commit(); c.close()
+    try:
+        if poll_id is not None:
+            entry=c.execute("INSERT OR IGNORE INTO poll_answers VALUES(?,?,?)",
+                            (str(poll_id),user.id,datetime.now(timezone.utc).isoformat()))
+            if not entry.rowcount:
+                return False
+            c.execute("INSERT INTO results VALUES(?,?,?,?,?)",
+                      (str(poll_id),user.id,chat_id,points,today))
+        row=c.execute("SELECT streak,last_study_date,xp FROM users WHERE user_id=?",(user.id,)).fetchone()
+        streak=(row["streak"] if row else 0)
+        last=(row["last_study_date"] if row else None)
+        if last!=today: streak=streak+1 if last else 1
+        c.execute("""UPDATE users SET total_score=total_score+?, attempted=attempted+1,
+          correct=correct+?, streak=?, last_study_date=?, xp=xp+?, last_active=? WHERE user_id=?""",
+          (points,1 if was_correct else 0,streak,today,10 if was_correct else 0,
+           datetime.now(timezone.utc).isoformat(),user.id))
+        c.execute("""INSERT INTO daily_scores(user_id,score_date,score,correct,attempted)
+          VALUES(?,?,?,?,1)
+          ON CONFLICT(user_id,score_date) DO UPDATE SET
+            score=score+excluded.score,
+            correct=correct+excluded.correct,
+            attempted=attempted+1""",
+          (user.id,today,points,1 if was_correct else 0))
+        c.commit()
+        return True
+    finally:
+        c.close()
+
 
 def reset_score(user_id):
     c=database(); c.execute("""UPDATE users SET total_score=0,attempted=0,correct=0,streak=0,xp=0 WHERE user_id=?""",(user_id,))
+    c.execute("DELETE FROM results WHERE uid=?",(user_id,))
+    c.execute("DELETE FROM daily_scores WHERE user_id=?",(user_id,))
     c.execute("DELETE FROM mistakes WHERE user_id=?",(user_id,))
     c.commit(); c.close()
 

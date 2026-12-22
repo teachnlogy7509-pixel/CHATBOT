@@ -1,3 +1,4 @@
+import classroom
 import asyncio
 import study
 import os
@@ -77,6 +78,7 @@ async def start_command(update, context):
         "/quizee Biology 10\n"
         "/assertionee Genetics 5 60\n\n"
         "🏆 *Scores*\n"
+        "/ncert Genetics 5 • /ncert high Genetics 10\n/explain 8 • /leaderboard • /weekly\n/renew (Admin DM)\n"
         "/timer • /timer on • /timer on 30 • /timer off\n"
         "/level • /attendance • /weekly\n/vip • /proquiz Genetics\n/daily on या /daily off (7 AM IST)\n"
         "/scoreee\n"
@@ -112,7 +114,8 @@ async def quiz(update,context):
     args=list(context.args); topic,count,timer=parse_quiz_args(args)
     if not topic:return await update.message.reply_text("उदाहरण: /quizee Biology 10 60")
     seen=[]
-    for _ in range(count): await send_poll_logic(update,context,topic,"mcq",timer,seen)
+    for _ in range(count):
+        if not await send_poll_logic(update,context,topic,"mcq",timer,seen):break
 
 async def assertion_reason(update, context):
     args = list(context.args)
@@ -122,7 +125,7 @@ async def assertion_reason(update, context):
         return
     seen=[]
     for _ in range(count):
-        await send_poll_logic(update, context, topic, "assertion-reason", timer, seen)
+        if not await send_poll_logic(update, context, topic, "assertion-reason", timer, seen):break
 
 async def send_poll_logic(update,context,topic,mode,timer=None,seen=None):
     user,chat=update.effective_user,update.effective_chat; save_user(user)
@@ -130,26 +133,27 @@ async def send_poll_logic(update,context,topic,mode,timer=None,seen=None):
         if seen is None: seen=[]
         data=await asyncio.to_thread(create_question, context.application.bot_data["gemini_client"],topic,mode,seen)
         q_text=data["question"] if mode=="mcq" else f"कथन (A): {data['assertion']}\n\nकारण (R): {data['reason']}"
+        number = len(seen)+1
         seen.append(q_text)
-        kw={"chat_id":chat.id,"question":q_text[:300],"options":data["options"],"type":"quiz","is_anonymous":False,
-            "correct_option_id":int(data["correct_option"]),"explanation":data["explanation"][:200]}
+        kw={"chat_id":chat.id,"question":f"Q{number}. {q_text}"[:300],"options":data["options"],"type":"quiz","is_anonymous":False,
+            "correct_option_id":int(data["correct_option"])}
         timer = poll_seconds(chat.id, timer)
         if timer:kw["open_period"]=timer
         msg=await context.bot.send_poll(**kw)
         save_poll(msg.poll.id,chat.id,user.id,q_text,int(data["correct_option"]),data["explanation"])
+        classroom.remember(chat.id,msg.poll.id,number,data["options"])
         return True
     except Exception as exc:
         logger.exception("Quiz/poll generation failed for topic=%s mode=%s", topic, mode)
-        await update.message.reply_text(f"❌ प्रश्न नहीं बन पाया। Error: {str(exc)[:300]}")
+        await update.message.reply_text("❌ सवाल नहीं बन पाया। कुछ देर बाद कोशिश करें।")
 
 async def poll_answer(update,context):
     a=update.poll_answer; p=get_poll(a.poll_id)
-    if not p or not a.option_ids or not mark_poll_answer_once(a.poll_id,a.user.id):return
+    if not p or not a.user or not a.option_ids:return
     correct=a.option_ids[0]==p["correct_option"]
-    update_score(a.user,4 if correct else -1,correct)
+    if not update_score(a.user,4 if correct else -1,correct,a.poll_id,p["chat_id"]):return
     if not correct:save_mistake(a.user.id,"Quiz",p["question"],f"Option {a.option_ids[0]+1}",f"Option {p['correct_option']+1}",p["explanation"])
-    try:await context.bot.send_message(a.user.id,("✅ सही उत्तर! (+4 अंक)" if correct else "❌ गलत उत्तर! (-1 अंक)")+f"\n\n💡 {p['explanation']}")
-    except Exception:pass
+
 
 async def score_command(update,context):
     save_user(update.effective_user)
@@ -176,34 +180,20 @@ async def winner_command(update, context):
     if update.effective_user.id not in ADMIN_IDS:
         await update.message.reply_text("⚠️ केवल Admin।")
         return
-    rows = get_top_users(3)
+    rows = classroom.ranking(update.effective_chat.id)[:3]
     if not rows:
         await update.message.reply_text("अभी कोई winner नहीं है.")
         return
 
-    names_str = ", ".join([row['name'] for row in rows])
-    try:
-        welcome_speech = await asyncio.to_thread(ask_gemini,
-            context.application.bot_data["gemini_client"],
-            f"NEET study group के top winners हैं: {names_str}. इनके लिए शानदार 2 lines की स्वागत और प्रशंसा भरी लाइनें हिंदी में लिखें।"
-        )
-    except Exception:
-        welcome_speech = "आपकी मेहनत रंग लाई है, ऐसे ही आगे बढ़ते रहें!"
+    lines = [f"{i}. {row['name']} — {row['total_score']} अंक" for i,row in enumerate(rows,1)]
+    await update.message.reply_text("🏆 इस चैट के विजेता • शाबाश!\n"+"\n".join(lines))
 
-    medals = ["🥇", "🥈", "🥉"]
-    text = f"🎉 *Top 3 Winners Announcement* 🎉\n\n✨ _{welcome_speech}_\n\n"
-    for i, row in enumerate(rows):
-        text += f"{medals[i]} *{row['name']}* — {row['total_score']} अंक\n"
-    await update.message.reply_text(text, parse_mode="Markdown")
-
-async def leaderboard_command(update,context):
-    await update.message.reply_text(make_leaderboard_text(get_top_users(10)),parse_mode="Markdown")
-
-async def today_command(update,context):
-    await update.message.reply_text(make_today_text(get_today_top(10)),parse_mode="Markdown")
 
 async def chat_command(update,context):
     q=" ".join(context.args).strip()
+    number = classroom.requested(q)
+    if number:
+        return await classroom.explain(update,context,number)
     if not q:return await update.message.reply_text("उदाहरण: /chatee mitochondria क्या है?")
     try:await update.message.reply_text((await asyncio.to_thread(ask_gemini, context.application.bot_data["gemini_client"],f"NEET Biology tutor. हिंदी में उत्तर दें: {q}"))[:4000])
     except Exception:await update.message.reply_text("❌ Gemini अभी उपलब्ध नहीं है।")
@@ -316,6 +306,9 @@ async def text_message(update,context):
     if update.effective_chat.type in ("group","supergroup") and not (update.message.reply_to_message and update.message.reply_to_message.from_user and update.message.reply_to_message.from_user.id==context.bot.id):return
     text=(update.message.text or "").strip()
     if not text:return
+    number = classroom.requested(text)
+    if number:
+        return await classroom.explain(update, context, number)
     teach=get_teach_session(update.effective_user.id)
     if teach:
         try:
@@ -340,12 +333,16 @@ async def scheduled_quiz_job(context):
     for _ in range(d["count"]):
         try:
             q=await asyncio.to_thread(create_question, context.application.bot_data["gemini_client"],d["topic"],"mcq",seen)
+            number = len(seen)+1
             seen.append(q["question"])
-            kw={"chat_id":d["chat_id"],"question":q["question"][:300],"options":q["options"],"type":"quiz","is_anonymous":False,"correct_option_id":int(q["correct_option"]),"explanation":q["explanation"][:200]}
+            kw={"chat_id":d["chat_id"],"question":f"Q{number}. {q['question']}"[:300],"options":q["options"],"type":"quiz","is_anonymous":False,"correct_option_id":int(q["correct_option"])}
             timer = poll_seconds(d["chat_id"], d["timer"])
             if timer:kw["open_period"]=timer
             msg=await context.bot.send_poll(**kw);save_poll(msg.poll.id,d["chat_id"],d["admin_id"],q["question"],int(q["correct_option"]),q["explanation"])
-        except Exception as exc:print("Scheduled quiz error:",exc)
+            classroom.remember(d["chat_id"],msg.poll.id,number,q["options"])
+        except Exception:
+            logger.warning("Scheduled quiz generation failed")
+            break
 
 async def morning_motivation_job(context):
     try:
@@ -413,6 +410,7 @@ async def pdfs_command(update,context):
     for row in rows:await context.bot.send_document(update.effective_chat.id,row["file_id"],caption=f"📄 {row['file_name']}")
 
 def register_handlers(app):
+    classroom.install(app)
     study.install(app)
     setup_timers()
     app.add_handler(CommandHandler("timer", timer_command))
@@ -422,8 +420,6 @@ def register_handlers(app):
       CommandHandler("quizee",quiz),
       CommandHandler("assertionee",assertion_reason),
       CommandHandler("scoreee",score_command),
-      CommandHandler("leaderboardee",leaderboard_command),
-      CommandHandler("toptodayee",today_command),
       CommandHandler("resettee",reset_command),
       CommandHandler("chatee",chat_command),
       CommandHandler("audioee",audio_doubt_command),
