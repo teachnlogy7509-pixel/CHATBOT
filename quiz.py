@@ -32,7 +32,7 @@ def create_question(client,topic:str,mode:str,seen_questions:Iterable[str]=()) -
 Topic: {topic}
 Question type: {mode}
 {instructions}
-NCERT स्तर का बिल्कुल नया हिंदी प्रश्न बनाएं। चार options दें। correct_option 0-3 हो। छोटा explanation दें।
+NCERT स्तर का बिल्कुल नया हिंदी प्रश्न बनाएं। प्रश्न या पूरा कथन-कारण 260 अक्षरों तक और चार विकल्प प्रत्येक 90 अक्षरों तक रखें। correct_option 0-3 हो। छोटा explanation दें।
 
 इन questions को बिल्कुल repeat या केवल शब्द बदलकर भी repeat नहीं करना है:
 {previous}

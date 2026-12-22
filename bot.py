@@ -9,7 +9,7 @@ import logging
 from datetime import datetime,time,timedelta
 from zoneinfo import ZoneInfo
 from gtts import gTTS
-from telegram.error import RetryAfter
+from telegram.error import RetryAfter, BadRequest
 from telegram.ext import ContextTypes,CommandHandler,MessageHandler,PollAnswerHandler,filters
 from config import ADMIN_IDS
 from database import (get_poll,get_pdfs,save_pdf,save_poll,save_schedule,get_schedules,delete_schedules,
@@ -80,9 +80,7 @@ async def start_command(update, context):
 async def quiz(update,context):
     args=list(context.args); topic,count,timer=parse_quiz_args(args)
     if not topic:return await update.message.reply_text("उदाहरण: /quiz Biology 10 60")
-    seen=[]
-    for _ in range(count):
-        if not await send_poll_logic(update,context,topic,"mcq",timer,seen):break
+    await start_set(update,context,topic,"mcq",count,timer)
 
 async def assertion_reason(update, context):
     args = list(context.args)
@@ -90,18 +88,7 @@ async def assertion_reason(update, context):
     if not topic:
         await update.message.reply_text("उदाहरण: /assertion Genetics 5 60")
         return
-    seen=[]
-    for _ in range(count):
-        if not await send_poll_logic(update, context, topic, "assertion-reason", timer, seen):break
-
-async def generate_poll(*args):
-    # Retry generation once before anything has been sent.
-    try:
-        return await asyncio.to_thread(create_question, *args)
-    except (RuntimeError, ValueError):
-        await asyncio.sleep(3)
-        return await asyncio.to_thread(create_question, *args)
-
+    await start_set(update,context,topic,"assertion-reason",count,timer)
 
 async def deliver_poll(bot, kwargs):
     # A Telegram flood-limit rejection can be retried without regenerating the question.
@@ -115,25 +102,86 @@ async def deliver_poll(bot, kwargs):
             await asyncio.sleep((delay.total_seconds() if isinstance(delay, timedelta) else delay) + 1)
 
 
-async def send_poll_logic(update,context,topic,mode,timer=None,seen=None):
-    user,chat=update.effective_user,update.effective_chat; save_user(user)
+async def start_set(update, context, topic, mode, count, timer):
+    save_user(update.effective_user)
+    await start_series(context, update.effective_chat.id, update.effective_user.id,
+                       topic, mode, count, timer)
+
+
+async def start_series(context, chat, owner, topic, mode, count, timer):
+    active = context.application.bot_data.setdefault("active_quizzes", {})
+    if chat in active:
+        await context.bot.send_message(chat, "⏳ इस चैट में क्विज़ चल रहा है। आखिरी सवाल का समय पूरा होने दें।")
+        return
+    state = dict(chat=chat, owner=owner, topic=topic, mode=mode, count=count,
+                 timer=timer, seen=[], failures=0)
+    active[chat] = state
+    # Jobs keep the Telegram update loop free for poll answers and other chats.
+    schedule_next(context, state, 0.1)
+
+
+def schedule_next(context, state, delay):
     try:
-        if seen is None: seen=[]
-        data=await generate_poll( context.application.bot_data["gemini_client"],topic,mode,seen)
-        q_text=data["question"] if mode=="mcq" else f"कथन (A): {data['assertion']}\n\nकारण (R): {data['reason']}"
-        number = len(seen)+1
-        seen.append(q_text)
-        kw={"chat_id":chat.id,"question":f"Q{number}. {q_text}"[:300],"options":data["options"],"type":"quiz","is_anonymous":False,
-            "correct_option_id":int(data["correct_option"])}
-        timer = poll_seconds(chat.id, timer)
-        if timer:kw["open_period"]=timer
-        msg=await deliver_poll(context.bot, kw)
-        save_poll(msg.poll.id,chat.id,user.id,q_text,int(data["correct_option"]),data["explanation"])
-        classroom.remember(chat.id,msg.poll.id,number,data["options"])
-        return True
+        context.application.job_queue.run_once(
+            quiz_step, when=delay, data=state, name=f"quiz_step_{state['chat']}",
+            job_kwargs={"misfire_grace_time": None})
+    except Exception:
+        context.application.bot_data["active_quizzes"].pop(state["chat"], None)
+        raise
+
+
+async def quiz_step(context):
+    state = context.job.data
+    chat = state["chat"]
+    active = context.application.bot_data["active_quizzes"]
+    if active.get(chat) is not state:
+        return
+    seen = state["seen"]
+    if len(seen) == state["count"]:
+        active.pop(chat)
+        return
+    number = len(seen)+1
+    stage = "सवाल बनाने"
+    try:
+        data = await asyncio.to_thread(create_question, context.application.bot_data["gemini_client"],
+                                       state["topic"], state["mode"], list(seen))
+        text = (data["question"] if state["mode"]=="mcq" else
+                f"कथन (A): {data['assertion']}\n\nकारण (R): {data['reason']}")
+        title = f"Q{number}. {text}"
+        if len(title)>300 or any(len(opt)>100 for opt in data["options"]):
+            raise ValueError("Question exceeds Telegram limits")
+        timer = poll_seconds(chat, state["timer"])
+        payload = dict(chat_id=chat, question=title, options=data["options"], type="quiz",
+                       is_anonymous=False, correct_option_id=int(data["correct_option"]))
+        if timer:
+            payload["open_period"] = timer
+        stage = "पोल भेजने"
+        msg = await deliver_poll(context.bot, payload)
     except Exception as exc:
-        logger.exception("Quiz/poll generation failed for topic=%s mode=%s", topic, mode)
-        await update.message.reply_text("❌ सवाल नहीं बन पाया। कुछ देर बाद कोशिश करें।")
+        logger.warning("Quiz Q%d failed at %s (%s)",number,stage,type(exc).__name__)
+        # Retry generation or a definitively rejected poll. A network timeout
+        # may already have delivered a poll, so do not blindly send it twice.
+        if (stage=="सवाल बनाने" or isinstance(exc,BadRequest)) and state["failures"]<2:
+            state["failures"] += 1
+            schedule_next(context,state,5*state["failures"])
+            return
+        active.pop(chat,None)
+        await context.bot.send_message(chat, f"⚠️ {len(seen)}/{state['count']} सवाल भेजने की पुष्टि हुई। "
+                                       f"Q{number} का {stage} में समस्या आई। कुछ देर बाद फिर कोशिश करें।")
+        return
+    try:
+        save_poll(msg.poll.id,chat,state["owner"],text,int(data["correct_option"]),data["explanation"])
+        classroom.remember(chat,msg.poll.id,number,data["options"])
+    except Exception:
+        active.pop(chat,None)
+        logger.exception("Quiz poll storage failed")
+        await context.bot.send_message(chat,f"⚠️ Q{number} भेजा गया लेकिन रिकॉर्ड सेव नहीं हुआ। क्विज़ रोका गया।")
+        return
+    seen.append(text)
+    state["failures"] = 0
+    # Untimed polls stay open. Space their delivery without adding a countdown.
+    schedule_next(context,state,timer or 30)
+
 
 async def poll_answer(update,context):
     a=update.poll_answer; p=get_poll(a.poll_id)
@@ -321,20 +369,7 @@ async def text_message(update,context):
 
 async def scheduled_quiz_job(context):
     d=context.job.data
-    seen=[]
-    for _ in range(d["count"]):
-        try:
-            q=await generate_poll( context.application.bot_data["gemini_client"],d["topic"],"mcq",seen)
-            number = len(seen)+1
-            seen.append(q["question"])
-            kw={"chat_id":d["chat_id"],"question":f"Q{number}. {q['question']}"[:300],"options":q["options"],"type":"quiz","is_anonymous":False,"correct_option_id":int(q["correct_option"])}
-            timer = poll_seconds(d["chat_id"], d["timer"])
-            if timer:kw["open_period"]=timer
-            msg=await deliver_poll(context.bot, kw);save_poll(msg.poll.id,d["chat_id"],d["admin_id"],q["question"],int(q["correct_option"]),q["explanation"])
-            classroom.remember(d["chat_id"],msg.poll.id,number,q["options"])
-        except Exception:
-            logger.warning("Scheduled quiz generation failed")
-            break
+    await start_series(context,d["chat_id"],d["admin_id"],d["topic"],"mcq",d["count"],d["timer"])
 
 async def morning_motivation_job(context):
     try:

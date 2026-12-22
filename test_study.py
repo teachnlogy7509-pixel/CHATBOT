@@ -47,9 +47,10 @@ class StudyTests(unittest.IsolatedAsyncioTestCase):
         await study.membership(self.u,self.ctx)
         self.u.effective_user.id=12
         self.ctx.args=["Genetics"]
-        with patch.object(bot,"send_poll_logic",new=AsyncMock(return_value=True)) as send:
+        with patch.object(bot,"start_set",new=AsyncMock(return_value=True)) as send:
             await study.proquiz(self.u,self.ctx)
-            self.assertEqual(send.await_count,5)
+            send.assert_awaited_once()
+            self.assertEqual(send.await_args.args[-2],5)
         self.u.effective_user.id=1
         self.ctx.args=["remove","12"]
         await study.membership(self.u,self.ctx)

@@ -84,7 +84,7 @@ async def explain(update, context, number=None):
 
 
 async def ncert(update, context):
-    from bot import send_poll_logic
+    from bot import start_set
     args = list(context.args)
     advanced = bool(args and args[0].lower() in ("high","neet"))
     if advanced:
@@ -98,10 +98,7 @@ async def ncert(update, context):
              if advanced else "Direct NCERT concept recall MCQ based on definitions and facts.")
     topic = " ".join(args) + "\n" + level + " NCERT Biology 11/12 only. No invented citations. Question under 260 characters."
     await update.message.reply_text(("🔥 NEET High" if advanced else "📘 NCERT")+" • AI अभ्यास • "+str(count)+" सवाल")
-    seen = []
-    for _ in range(count):
-        if not await send_poll_logic(update, context,topic,"mcq",None,seen):
-            break
+    await start_set(update,context,topic,"mcq",count,None)
 
 
 def ranking(chat, period="all", page=1):

@@ -49,7 +49,9 @@ class ClassroomTests(IsolatedAsyncioTestCase):
         self.ctx.bot.send_poll.return_value=NS(poll=NS(id="abc"))
         q=dict(question="Q",options=list("abcd"),correct_option=0,explanation="E")
         with patch.object(bot,"create_question",return_value=q) as create:
+            self.ctx.application.job_queue=NS(run_once=lambda fn, **kw: setattr(self.ctx,"job",NS(data=kw["data"])))
             await room.ncert(self.u,self.ctx)
+            await bot.quiz_step(self.ctx)
             self.assertIn("High-level",create.call_args.args[1])
             sent=self.ctx.bot.send_poll.call_args.kwargs
             self.assertTrue(sent["question"].startswith("Q1."))

@@ -76,3 +76,6 @@ Run python main.py. Back up DB_FILE before updating. Keep the same database path
 - /leaderboard 2, /weekly and /toptoday use per-chat results recorded after this update. Each bar shows accuracy. Older cumulative scores remain under /score.
 - Configured ADMIN_IDS receive a private Billing reminder every 72 hours from first startup, saved across restarts. Start the bot privately once so it can DM you. /renew shows status, /renew off disables and /renew on or /renew done restarts the cycle. An optional /renew DD-MM-YYYY HH:MM (IST) overrides the regular cycle with 24h, 2h and deadline alerts, then the cycle resumes. This does not check or renew hosting.
 - Keep DB_FILE and its .backup on private persistent storage. A daily SQLite snapshot is replaced after a quick check. This is not encryption or off-host disaster recovery. Save an independent copy before deployment. Restore only with the bot stopped.
+
+### Quiz pacing
+Timed quizzes wait for the full poll duration before generating the next question. With the timer disabled, polls stay open and new questions are spaced at least 30 seconds apart. Only one series runs per chat. A temporary generation failure retries the same number after 5 and 10 seconds. Repeated failures report progress. Running sets are held in memory and stop on restart.

@@ -78,7 +78,7 @@ async def membership(update, context):
 
 
 async def proquiz(update, context):
-    from bot import send_poll_logic
+    from bot import start_set
     if not allowed(update.effective_user.id):
         return await update.message.reply_text("यह क्विज़ केवल VIP के लिए है। /vip")
     if update.effective_chat.type != "private":
@@ -88,10 +88,7 @@ async def proquiz(update, context):
     if args and args[-1].isdecimal() and len(args[-1]) <= 4:
         count = max(1, min(50, int(args.pop())))
     topic = " ".join(args) or "Biology"
-    seen = []
-    for _ in range(count):
-        if not await send_poll_logic(update, context, "Advanced NEET: "+topic, "assertion-reason", 60, seen):
-            break
+    await start_set(update,context,"Advanced NEET: "+topic,"assertion-reason",count,60)
 
 
 async def daily(update, context):
