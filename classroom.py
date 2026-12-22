@@ -14,6 +14,7 @@ import database as db
 from config import ADMIN_IDS
 from quiz import ask_gemini
 from study import IST, run
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import CommandHandler
 
 log = logging.getLogger(__name__)
@@ -30,6 +31,7 @@ def setup():
             poll TEXT, uid INTEGER, chat INTEGER, points INTEGER, day TEXT,
             PRIMARY KEY(poll,uid));
         CREATE INDEX IF NOT EXISTS results_chat ON results(chat,day,uid);
+        CREATE TABLE IF NOT EXISTS renew_cycle(uid INTEGER PRIMARY KEY, next_at INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS renewal(
             uid INTEGER PRIMARY KEY, deadline INTEGER, last_sent INTEGER DEFAULT 0);
         """)
@@ -134,45 +136,83 @@ async def board(update, context):
     await update.effective_message.reply_text("\n".join(lines),disable_web_page_preview=True)
 
 
+INTERVAL = 3 * 86400
+BILLING = "https://bot-hosting.net/dash/billings"
+
+
+def ensure_cycle(uid, now):
+    run("INSERT OR IGNORE INTO renew_cycle(uid,next_at) VALUES(?,?)", (uid,now+INTERVAL))
+
+
+def set_cycle(uid, when):
+    run("INSERT OR REPLACE INTO renew_cycle(uid,next_at) VALUES(?,?)",(uid,when))
+
+
 async def renew(update, context):
     uid = update.effective_user.id
-    if uid not in ADMIN_IDS or update.effective_chat.type!="private":
+    if uid not in ADMIN_IDS or update.effective_chat.type != "private":
         return await update.effective_message.reply_text("केवल बॉट एडमिन अपनी निजी चैट में /renew सेट कर सकते हैं।")
-    now = datetime.now(IST)
-    usage = "/renew DD-MM-YYYY HH:MM (IST)\n/renew done • अभी से 4 दिन\n/renew off • बंद करें"
-    if context.args == ["off"]:
+    now = int(datetime.now(IST).timestamp())
+    usage = "/renew on • हर 3 दिन\n/renew done • आज से फिर 3 दिन\n/renew off • बंद करें\n/renew DD-MM-YYYY HH:MM • अगली वास्तविक समय सीमा (IST)"
+    ensure_cycle(uid, now)
+    if context.args in (["off"], ["on"], ["done"]):
         run("DELETE FROM renewal WHERE uid=?", (uid,))
-        return await update.message.reply_text("रिन्यूअल रिमाइंडर बंद है।")
-    if context.args:
+        set_cycle(uid, 0 if context.args == ["off"] else now+INTERVAL)
+    elif context.args:
         try:
-            due = (now+timedelta(days=4) if context.args==["done"] else
-                   datetime.strptime(" ".join(context.args),"%d-%m-%Y %H:%M").replace(tzinfo=IST))
-            if due<=now:
+            due = int(datetime.strptime(" ".join(context.args),"%d-%m-%Y %H:%M").replace(tzinfo=IST).timestamp())
+            if due <= now:
                 raise ValueError
         except ValueError:
-            return await update.message.reply_text("अगली तारीख और समय दें।\n"+usage)
-        run("INSERT OR REPLACE INTO renewal(uid,deadline) VALUES(?,?)",(uid,int(due.timestamp())))
-    rows = run("SELECT deadline FROM renewal WHERE uid=?", (uid,))
-    status = ("⏰ "+datetime.fromtimestamp(rows[0][0],IST).strftime("%d-%m-%Y %H:%M IST")
-              if rows else "पहले Dashboard की अगली Renew तारीख सेट करें।")
+            return await update.message.reply_text(usage)
+        run("INSERT OR REPLACE INTO renewal(uid,deadline) VALUES(?,?)",(uid,due))
+        set_cycle(uid, due+INTERVAL)
+    manual = run("SELECT deadline FROM renewal WHERE uid=?", (uid,))
+    next_at = run("SELECT next_at FROM renew_cycle WHERE uid=?", (uid,))[0][0]
+    if manual:
+        status = "समय सीमा: "+datetime.fromtimestamp(manual[0][0],IST).strftime("%d-%m-%Y %H:%M IST")
+    elif next_at:
+        status = "अगला रिमाइंडर: "+datetime.fromtimestamp(next_at,IST).strftime("%d-%m-%Y %H:%M IST")
+    else:
+        status = "रिमाइंडर बंद है।"
     await update.message.reply_text(status+"\n"+usage)
 
 
 async def remind(context):
     now = int(datetime.now(IST).timestamp())
-    for uid,due,last in run("SELECT * FROM renewal WHERE deadline<=?",(now+86400,)):
-        if uid not in ADMIN_IDS:
+    keyboard = InlineKeyboardMarkup([[InlineKeyboardButton("🔔 Renew Now", url=BILLING)]])
+    for uid in ADMIN_IDS:
+        ensure_cycle(uid, now)
+        next_at = run("SELECT next_at FROM renew_cycle WHERE uid=?", (uid,))[0][0]
+        if not next_at:
             continue
-        stage = due if now>=due else due-7200 if now>=due-7200 else due-86400
-        if last>=stage:
+        manual = run("SELECT deadline,last_sent FROM renewal WHERE uid=?", (uid,))
+        note = "हर 3 दिन का रिमाइंडर"
+        if manual:
+            due,last = manual[0]
+            if last >= due:
+                run("DELETE FROM renewal WHERE uid=? AND deadline=?", (uid,due))
+                set_cycle(uid,last+INTERVAL)
+                continue
+            stage = due if now>=due else due-7200 if now>=due-7200 else due-86400
+            if now < stage or last >= stage:
+                continue
+            note = "सेट की हुई समय सीमा: "+datetime.fromtimestamp(due,IST).strftime("%d-%m-%Y %H:%M IST")
+        elif now < next_at:
             continue
-        when = datetime.fromtimestamp(due,IST).strftime("%d-%m-%Y %H:%M IST")
         try:
-            await context.bot.send_message(uid, f"⏰ Bot-Hosting Renew • {when}\nDashboard में Renew करें। फिर /renew done या अगली सही तारीख सेट करें।")
+            await context.bot.send_message(uid, "🔔 HOSTING RENEWAL ALERT\n"+note+
+                "\n\nBot-Hosting की Billing में तारीख जाँचें और ज़रूरत हो तो Renew for 4 days दबाएँ।"
+                "\n\n— RATHOD BOT SYSTEM", reply_markup=keyboard)
         except Exception:
             log.warning("Admin renewal reminder could not be delivered")
-        else:
+            continue
+        if manual:
             run("UPDATE renewal SET last_sent=? WHERE uid=? AND deadline=?", (now,uid,due))
+            if now < due:
+                continue
+            run("DELETE FROM renewal WHERE uid=? AND deadline=?", (uid,due))
+        run("UPDATE renew_cycle SET next_at=? WHERE uid=? AND next_at=?", (now+INTERVAL,uid,next_at))
 
 
 def backup():

@@ -66,3 +66,27 @@ class ClassroomTests(IsolatedAsyncioTestCase):
         self.ctx.args=["off"]
         await room.renew(self.u,self.ctx)
         self.assertFalse(room.run("SELECT * FROM renewal"))
+
+    @patch.object(room,"ADMIN_IDS",{12})
+    async def test_auto_renew(self):
+        with patch.object(room,"datetime",wraps=datetime) as clock:
+            start=datetime.now(room.IST)
+            clock.now.return_value=start
+            await room.remind(self.ctx)
+            room.setup()
+            clock.now.return_value=start+timedelta(hours=71)
+            await room.remind(self.ctx)
+            self.ctx.bot.send_message.assert_not_awaited()
+            for days in (3,3,6):
+                clock.now.return_value=start+timedelta(days=days)
+                await room.remind(self.ctx)
+            send=self.ctx.bot.send_message
+            self.assertEqual(send.await_count,2)
+            self.assertEqual(send.call_args.args[0],12)
+            self.assertEqual(send.call_args.kwargs["reply_markup"].inline_keyboard[0][0].url,room.BILLING)
+            self.ctx.args=["off"]
+            await room.renew(self.u,self.ctx)
+            room.setup()
+            clock.now.return_value=start+timedelta(days=10)
+            await room.remind(self.ctx)
+            self.assertEqual(send.await_count,2)
