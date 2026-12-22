@@ -17,10 +17,47 @@ from quiz import ask_gemini,create_question,solve_image_doubt
 IST=ZoneInfo("Asia/Kolkata"); DEFAULT_POLL_TIMER=60
 logger = logging.getLogger(__name__)
 
+def setup_timers():
+    study.run("""CREATE TABLE IF NOT EXISTS quiz_timers(
+        chat_id INTEGER PRIMARY KEY, seconds INTEGER NOT NULL CHECK(seconds BETWEEN 0 AND 600)
+    )""")
+
+
+def poll_seconds(chat_id, original=None):
+    rows = study.run("SELECT seconds FROM quiz_timers WHERE chat_id=?", (chat_id,))
+    return (rows[0][0] or None) if rows else original
+
+
+async def timer_command(update, context):
+    chat = update.effective_chat
+    args = [arg.lower() for arg in context.args]
+    if args:
+        if chat.type != "private" and update.effective_user.id not in ADMIN_IDS:
+            return await update.message.reply_text("ग्रुप का टाइमर केवल बॉट एडमिन बदल सकते हैं।")
+        if args == ["off"]:
+            seconds = 0
+        elif args == ["on"]:
+            seconds = DEFAULT_POLL_TIMER
+        elif args in (["on", "30"], ["on", "60"]):
+            seconds = int(args[1])
+        else:
+            return await update.message.reply_text("/timer on • /timer on 30 • /timer off")
+        study.run("INSERT OR REPLACE INTO quiz_timers VALUES(?,?)", (chat.id, seconds))
+    seconds = poll_seconds(chat.id, -1)
+    if seconds == -1:
+        status = "अभी क्विज़ की अपनी टाइमर सेटिंग लागू है।"
+    elif seconds:
+        status = f"⏱ टाइमर ON • हर नए सवाल के लिए {seconds} सेकंड।"
+    else:
+        status = "⏱ टाइमर OFF • नए सवाल बिना टाइमर के आएँगे।"
+    await update.message.reply_text(status + "\n/timer on • /timer on 30 • /timer off")
+
+
 def parse_quiz_args(args):
     nums=[]
     while args and args[-1].isdigit(): nums.insert(0,int(args.pop()))
     if not args:return None,1,None
+    if not nums:return " ".join(args),1,None
     if len(nums)==1:return " ".join(args),max(1,min(50,nums[0])),None
     return " ".join(args),max(1,min(50,nums[-2])),max(5,min(600,nums[-1]))
 
@@ -40,6 +77,7 @@ async def start_command(update, context):
         "/quizee Biology 10\n"
         "/assertionee Genetics 5 60\n\n"
         "🏆 *Scores*\n"
+        "/timer • /timer on • /timer on 30 • /timer off\n"
         "/level • /attendance • /weekly\n/vip • /proquiz Genetics\n/daily on या /daily off (7 AM IST)\n"
         "/scoreee\n"
         "/leaderboardee\n"
@@ -95,6 +133,7 @@ async def send_poll_logic(update,context,topic,mode,timer=None,seen=None):
         seen.append(q_text)
         kw={"chat_id":chat.id,"question":q_text[:300],"options":data["options"],"type":"quiz","is_anonymous":False,
             "correct_option_id":int(data["correct_option"]),"explanation":data["explanation"][:200]}
+        timer = poll_seconds(chat.id, timer)
         if timer:kw["open_period"]=timer
         msg=await context.bot.send_poll(**kw)
         save_poll(msg.poll.id,chat.id,user.id,q_text,int(data["correct_option"]),data["explanation"])
@@ -303,7 +342,8 @@ async def scheduled_quiz_job(context):
             q=await asyncio.to_thread(create_question, context.application.bot_data["gemini_client"],d["topic"],"mcq",seen)
             seen.append(q["question"])
             kw={"chat_id":d["chat_id"],"question":q["question"][:300],"options":q["options"],"type":"quiz","is_anonymous":False,"correct_option_id":int(q["correct_option"]),"explanation":q["explanation"][:200]}
-            if d["timer"]:kw["open_period"]=d["timer"]
+            timer = poll_seconds(d["chat_id"], d["timer"])
+            if timer:kw["open_period"]=timer
             msg=await context.bot.send_poll(**kw);save_poll(msg.poll.id,d["chat_id"],d["admin_id"],q["question"],int(q["correct_option"]),q["explanation"])
         except Exception as exc:print("Scheduled quiz error:",exc)
 
@@ -374,6 +414,8 @@ async def pdfs_command(update,context):
 
 def register_handlers(app):
     study.install(app)
+    setup_timers()
+    app.add_handler(CommandHandler("timer", timer_command))
     hs=[
       CommandHandler(["start","startee"],start_command),
       CommandHandler(["help","helpee"],start_command),
