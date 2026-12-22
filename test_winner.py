@@ -52,6 +52,45 @@ class WinnerTests(unittest.IsolatedAsyncioTestCase):
             await bot.winner_command(self.u,self.ctx)
         self.u.message.reply_photo.assert_not_called()
 
+    async def test_private_upload(self):
+        from types import SimpleNamespace as NS
+        winner.install(AsyncMockApp())
+        user=self.u.effective_user
+        source=io.BytesIO()
+        Image.new("RGB",(320,440),"red").save(source,"JPEG")
+        original=NS(photo=[NS(width=320,file_size=900,file_id="my-id")],from_user=user)
+        prompt=AsyncMock()
+        prompt.chat.type="private"
+        prompt.reply_to_message=original
+        query=AsyncMock()
+        query.from_user=user
+        query.message=prompt
+        query.data="student:card"
+        self.u.callback_query=query
+        self.ctx.bot=AsyncMock()
+        with patch.object(winner,"download",return_value=source.getvalue()),patch.object(bot,"solve_image_doubt") as ai:
+            await winner.photo_choice(self.u,self.ctx)
+            ai.assert_not_called()
+            card=prompt.reply_photo.call_args.kwargs["photo"]
+            with Image.open(io.BytesIO(card)) as picture:
+                self.assertGreater(picture.getpixel((218,296))[0],230)
+            self.assertIsNone(await winner.portrait(None,-10,user.id))
+            self.u.effective_chat.id=-10
+            self.ctx.args=["upload"]
+            await winner.cardphoto(self.u,self.ctx)
+            self.assertEqual(await winner.portrait(None,-10,user.id),source.getvalue())
+            self.assertIsNone(await winner.portrait(None,-11,user.id))
+            await winner.photo_choice(self.u,self.ctx)
+            self.assertIsNone(await winner.portrait(None,-10,user.id))
+            await winner.removephoto(self.u,self.ctx)
+            self.assertFalse(winner.run("SELECT * FROM student_photos"))
+
+    async def test_photo_choice(self):
+        self.u.message.photo=[1]
+        await bot.photo_message(self.u,self.ctx)
+        buttons=self.u.message.reply_text.call_args.kwargs["reply_markup"].inline_keyboard[0]
+        self.assertEqual([b.callback_data for b in buttons],["student:card","student:doubt"])
+
 class AsyncMockApp:
     def add_handler(self,handler):
         pass

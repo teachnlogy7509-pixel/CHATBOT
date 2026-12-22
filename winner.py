@@ -5,7 +5,8 @@ import logging
 import unicodedata
 from datetime import datetime
 
-from telegram.ext import CommandHandler
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+from telegram.ext import CommandHandler, CallbackQueryHandler
 from study import IST, run
 
 log = logging.getLogger(__name__)
@@ -14,21 +15,118 @@ log = logging.getLogger(__name__)
 def install(app):
     run("""CREATE TABLE IF NOT EXISTS card_consent(
         chat INTEGER, uid INTEGER, PRIMARY KEY(chat,uid))""")
+    run("CREATE TABLE IF NOT EXISTS student_photos(uid INTEGER PRIMARY KEY,file_id TEXT NOT NULL)")
+    run("CREATE TABLE IF NOT EXISTS shared_photos(chat INTEGER,uid INTEGER,PRIMARY KEY(chat,uid))")
+    app.add_handler(CommandHandler("mycard",mycard))
+    app.add_handler(CommandHandler("removephoto",removephoto))
+    app.add_handler(CallbackQueryHandler(photo_choice,pattern=r"^student:(card|doubt)$"))
     app.add_handler(CommandHandler("cardphoto", cardphoto))
+
+
+async def choose_photo(message):
+    keyboard = InlineKeyboardMarkup([[
+        InlineKeyboardButton("👑 मेरा Gold Card", callback_data="student:card"),
+        InlineKeyboardButton("📚 AI Doubt", callback_data="student:doubt")
+    ]])
+    await message.reply_text(
+        "इस फोटो से क्या करना है? Gold Card के लिए सिर्फ अपनी फोटो चुनें। "
+        "बॉट उसका Telegram file ID याद रखेगा। ग्रुप में दिखाने के लिए अलग अनुमति देनी होगी।",
+        reply_markup=keyboard, do_quote=True)
+
+
+async def photo_choice(update, context):
+    query = update.callback_query
+    prompt = query.message
+    original = getattr(prompt,"reply_to_message",None)
+    user = query.from_user
+    if (not original or prompt.chat.type!="private" or not original.photo
+            or not original.from_user or original.from_user.id != user.id):
+        return await query.answer("कृपया अपनी फोटो दोबारा DM करें।",show_alert=True)
+    await query.answer()
+    await query.edit_message_text("⏳ तैयार हो रहा है…")
+    try:
+        if query.data == "student:doubt":
+            from bot import solve_photo
+            await solve_photo(original,context,prompt)
+            return
+        size = min(original.photo,key=lambda p:abs(p.width-480))
+        if (size.file_size or 0)>2_000_000:
+            return await prompt.edit_text("कृपया छोटी फोटो भेजें।")
+        data = await download(context.bot,size.file_id)
+        card = await student_image(user,data)
+        run("INSERT OR REPLACE INTO student_photos VALUES(?,?)",(user.id,size.file_id))
+        run("DELETE FROM shared_photos WHERE uid=?",(user.id,))
+        await prompt.edit_text("✅ फोटो सेव हुई। /mycard से फिर देखें। /removephoto से हटाएँ। "
+                               "विजेता कार्ड में यही फोटो दिखाने के लिए उस ग्रुप में /cardphoto upload भेजें।")
+        await prompt.reply_photo(photo=card,caption="👑 "+display_name(user.full_name)+" • NEET Student")
+    except Exception:
+        log.warning("Unable to deliver private card")
+        await prompt.edit_text("कार्ड नहीं भेज पाया। /mycard आज़माएँ या फोटो दोबारा भेजें।")
+
+
+async def download(bot, file_id):
+    file = await bot.get_file(file_id)
+    return await file.download_as_bytearray()
+
+
+async def student_image(user,data):
+    from database import save_user
+    save_user(user)
+    row=dict(run("SELECT name,total_score,correct,attempted,xp FROM users WHERE user_id=?",(user.id,))[0])
+    return await asyncio.to_thread(render,row,data,True)
+
+
+async def mycard(update,context):
+    if update.effective_chat.type!="private":
+        return await update.message.reply_text("अपना कार्ड देखने के लिए बॉट को DM करें।")
+    user=update.effective_user
+    rows=run("SELECT file_id FROM student_photos WHERE uid=?",(user.id,))
+    try:
+        data=await download(context.bot,rows[0][0]) if rows else None
+        card=await student_image(user,data)
+        caption="👑 "+display_name(user.full_name)+" • NEET Student"
+        if not rows:
+            caption+="\nअपनी फोटो जोड़ने के लिए इसी चैट में फोटो भेजें।"
+        await update.message.reply_photo(photo=card,caption=caption)
+    except Exception:
+        await update.message.reply_text("कार्ड नहीं बन पाया। कृपया फोटो दोबारा भेजें।")
+
+
+async def removephoto(update,context):
+    if update.effective_chat.type!="private":
+        return await update.message.reply_text("अपनी फोटो हटाने के लिए बॉट को DM करें।")
+    for table in ("shared_photos","student_photos"):
+        run(f"DELETE FROM {table} WHERE uid=?",(update.effective_user.id,))
+    await update.message.reply_text("अपलोड की गई फोटो का लिंक और उसकी ग्रुप अनुमतियाँ हट गईं। पुराने मैसेज और कार्ड बने रहेंगे।")
 
 
 async def cardphoto(update, context):
     args = (update.effective_chat.id, update.effective_user.id)
-    if context.args == ["on"]:
-        run("INSERT OR IGNORE INTO card_consent VALUES(?,?)",args)
-    elif context.args == ["off"]:
+    if context.args == ["upload"]:
+        if not run("SELECT 1 FROM student_photos WHERE uid=?", (args[1],)):
+            return await update.message.reply_text("पहले बॉट को DM में अपनी फोटो भेजकर Gold Card चुनें।")
         run("DELETE FROM card_consent WHERE chat=? AND uid=?",args)
-    active = run("SELECT 1 FROM card_consent WHERE chat=? AND uid=?",args)
-    await update.message.reply_text("इस चैट के अगले विजेता कार्ड पर आपकी Telegram फोटो: "+
-                                    ("ON" if active else "OFF")+"\n/cardphoto on या /cardphoto off")
+        run("INSERT OR IGNORE INTO shared_photos VALUES(?,?)",args)
+    elif context.args in (["on"],["off"]):
+        run("DELETE FROM shared_photos WHERE chat=? AND uid=?",args)
+        run("DELETE FROM card_consent WHERE chat=? AND uid=?",args)
+        if context.args == ["on"]:
+            run("INSERT OR IGNORE INTO card_consent VALUES(?,?)",args)
+    shared = run("SELECT 1 FROM shared_photos WHERE chat=? AND uid=?",args)
+    profile = run("SELECT 1 FROM card_consent WHERE chat=? AND uid=?",args)
+    status = "अपलोड की गई फोटो" if shared else "Telegram प्रोफ़ाइल" if profile else "OFF"
+    await update.message.reply_text("इस चैट के विजेता कार्ड की फोटो: "+status+
+        "\n/cardphoto upload • DM वाली फोटो\n/cardphoto on • Telegram प्रोफ़ाइल\n/cardphoto off • बंद")
 
 
 async def portrait(bot, chat, uid):
+    shared = run("""SELECT file_id FROM student_photos JOIN shared_photos USING(uid)
+                    WHERE chat=? AND uid=?""",(chat,uid))
+    if shared:
+        try:
+            return await download(bot,shared[0][0])
+        except Exception:
+            return None
     if not run("SELECT 1 FROM card_consent WHERE chat=? AND uid=?",(chat,uid)):
         return None
     try:
@@ -47,7 +145,7 @@ def display_name(value):
     return " ".join("".join(ch for ch in value if not unicodedata.category(ch).startswith("C")).split())[:65] or "Winner"
 
 
-def render(row, photo=None):
+def render(row, photo=None, student=False):
     from PIL import Image, ImageDraw, ImageFont, ImageOps
     image = Image.new("RGB",(1120,680),"#090e15")
     d = ImageDraw.Draw(image)
@@ -83,13 +181,13 @@ def render(row, photo=None):
     for y in (115,476,598):
         d.line((58,y,1062,y),fill="#78623d",width=2)
     label(62,71,"R A T H O D   /   N E E T",28,gold)
-    label(1058,71,"WINNER   ID   •   GOLD",23,ivory,"rm")
+    label(1058,71,"STUDENT   ID   •   GOLD" if student else "WINNER   ID   •   GOLD",23,ivory,"rm")
     for r,col in [(137,"#785528"),(132,ivory),(128,gold),(122,"#10171e")]:
         d.ellipse((218-r,296-r,218+r,296+r),fill=col)
     name=display_name(row["name"])
     hindi=any("\u0900"<=ch<="\u097f" for ch in name)
     if hindi and not isinstance(getattr(font(32,True),"path",None),str):
-        name="NEET Champion"
+        name="NEET Student" if student else "NEET Champion"
     initials="".join(part[0] for part in name.split()[:2]).upper()
     label(218,293,initials,80,gold,"mm",170,hindi)
     if photo:
@@ -104,8 +202,8 @@ def render(row, photo=None):
             pass
     d.polygon([(174,163),(166,125),(192,143),(218,113),(244,143),(270,125),(262,163)],fill=gold)
     d.rounded_rectangle((119,402,317,450),22,fill=gold)
-    label(218,426,"RANK  01",25,"#131719","mm")
-    label(435,181,"C H A T   C H A M P I O N",23,gold)
+    label(218,426,f"LVL {1+row['xp']//100}" if student else "RANK  01",25,"#131719","mm")
+    label(435,181,"S T U D E N T   P R O F I L E" if student else "C H A T   C H A M P I O N",23,gold)
     label(435,259,name,60,ivory,width=612,hindi=hindi)
     label(435,363,str(row["total_score"]),76,gold,width=340)
     label(435,431,"TOTAL POINTS",19,muted)

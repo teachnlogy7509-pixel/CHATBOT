@@ -269,6 +269,8 @@ async def song_command(update, context):
 
 async def photo_message(update, context):
     chat = update.effective_chat
+    if chat.type == "private":
+        return await winner.choose_photo(update.message)
     if chat.type in ("group", "supergroup"):
         reply = update.message.reply_to_message
         is_bot_reply = reply and reply.from_user and reply.from_user.id == context.bot.id
@@ -276,9 +278,13 @@ async def photo_message(update, context):
         if not is_bot_reply and not has_caption_mention:
             return
 
-    photo = update.message.photo[-1]
-    caption = update.message.caption or ""
     processing_msg = await update.message.reply_text("🔍 फोटो प्रोसेस हो रही है, कृपया प्रतीक्षा करें...")
+    await solve_photo(update.message,context,processing_msg)
+
+
+async def solve_photo(message,context,processing_msg):
+    photo = message.photo[-1]
+    caption = message.caption or ""
 
     try:
         file = await context.bot.get_file(photo.file_id)

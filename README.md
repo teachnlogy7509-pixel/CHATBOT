@@ -1,6 +1,6 @@
 # NEET Gemini Study Bot
 
-Telegram menu and /help are refreshed at startup. /winner is restricted to ADMIN_IDS. It posts a gold first-place card and up to three names from this chat. Members can enable their Telegram picture with /cardphoto on in that chat or disable future use with /cardphoto off. Pictures are not stored on disk. Names are preserved in the caption.
+Send a photo privately to choose Gold Card or AI Doubt. Only the latter submits the photo for AI analysis. /mycard works for all students even without a quiz. SQLite stores the Telegram file ID, not image bytes. /removephoto removes this reference and upload permissions, not previous messages or backups. /winner posts the first-place card in the current chat. /cardphoto upload allows your selected upload there, /cardphoto on allows your Telegram profile instead and /cardphoto off disables both. A new upload clears its sharing permissions.
 
 RATHOD  •  NEET STUDY BOT
 
@@ -20,7 +20,9 @@ RATHOD  •  NEET STUDY BOT
 /leaderboard — इस चैट की रैंकिंग • अगले पेज के लिए 2
 /toptoday — आज की रैंकिंग
 /weekly — इस हफ़्ते की रैंकिंग
-/cardphoto — on या off • इस चैट के विजेता कार्ड पर अपनी फोटो
+/mycard — DM में अपना गोल्ड कार्ड देखें या फोटो भेजें
+/removephoto — DM से अपनी सेव की गई फोटो हटाएँ
+/cardphoto — upload • DM फोटो, on • प्रोफ़ाइल, off • बंद
 /mistake — अपनी गलतियाँ
 /mistakequiz — गलतियों का अभ्यास
 /reset — सावधान • अपने अंक, XP और गलतियाँ मिटाएँ
