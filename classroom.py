@@ -107,7 +107,7 @@ async def ncert(update, context):
 def ranking(chat, period="all", page=1):
     day = datetime.now(IST).date()
     start = {"today":day, "week":day-timedelta(days=day.weekday())}.get(period)
-    return run("""SELECT u.name, SUM(r.points) AS total_score, SUM(r.points=4) AS correct,
+    return run("""SELECT r.uid AS uid, u.name, SUM(r.points) AS total_score, SUM(r.points=4) AS correct,
         COUNT(*) AS attempted FROM results r JOIN users u ON u.user_id=r.uid
         WHERE r.chat=? AND r.day>=? GROUP BY r.uid
         ORDER BY total_score DESC, correct DESC, r.uid LIMIT 11 OFFSET ?""",
@@ -116,7 +116,7 @@ def ranking(chat, period="all", page=1):
 
 async def board(update, context):
     cmd = update.effective_message.text.split()[0].split("@")[0].lower()
-    period = {"/weekly":"week","/toptodayee":"today"}.get(cmd,"all")
+    period = {"/weekly":"week","/toptoday":"today"}.get(cmd,"all")
     page = 1
     if context.args and context.args[0].isdecimal() and len(context.args[0])<=6:
         page = max(1,int(context.args[0]))
@@ -240,7 +240,7 @@ async def snapshot(context):
 def install(app):
     setup()
     for cmd, handler in (("ncert",ncert),("explain",explain),("renew",renew),
-                         (["leaderboard","leaderboardee","weekly","toptodayee"],board)):
+                         (["leaderboard","weekly","toptoday"],board)):
         app.add_handler(CommandHandler(cmd,handler))
     app.job_queue.run_repeating(remind,interval=300,first=10)
     app.job_queue.run_repeating(snapshot,interval=86400,first=60)

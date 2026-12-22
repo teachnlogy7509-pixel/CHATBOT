@@ -1,3 +1,4 @@
+from commands import publish
 import os
 from telegram import Update
 from telegram.ext import Application
@@ -9,7 +10,7 @@ from bot import register_handlers,restore_schedules
 def main():
     os.umask(0o077)
     setup_database()
-    app=Application.builder().token(TELEGRAM_TOKEN).build()
+    app=Application.builder().token(TELEGRAM_TOKEN).post_init(publish).build()
     app.bot_data["gemini_client"]=create_gemini_client(GEMINI_API_KEY)
     register_handlers(app)
     restore_schedules(app)

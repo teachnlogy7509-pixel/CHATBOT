@@ -1,3 +1,5 @@
+import commands
+import winner
 import classroom
 import asyncio
 import study
@@ -73,47 +75,11 @@ def parse_schedule_args(args):
     return (topic,count,int(m.group(1)),int(m.group(2)),timer) if topic else None
 
 async def start_command(update, context):
-    await update.message.reply_text(
-        "🎯 *NEET Gemini Study Bot*\n\n"
-        "📝 *Quiz*\n"
-        "/quizee Biology 40 (1–50)\n"
-        "/assertionee Genetics 5 60\n\n"
-        "🏆 *Scores*\n"
-        "/ncert Genetics 5 • /ncert high Genetics 10\n/explain 8 • /leaderboard • /weekly\n/renew (Admin DM)\n"
-        "/timer • /timer on 15 • /timer on 30 • /timer on 60 • /timer off\n"
-        "/level • /attendance • /weekly\n/vip • /proquiz Genetics\n/daily on या /daily off (7 AM IST)\n"
-        "/scoreee\n"
-        "/leaderboardee\n"
-        "/toptodayee\n"
-        "/resettee\n"
-        "/winneree\n\n"
-        "🤖 *AI*\n"
-        "/chatee <question>\n"
-        "/audioee <doubt> (Voice Note Reply)\n"
-        "/motivationee\n"
-        "/eli10ee <topic>\n\n"
-        "🧠 *Smart Study*\n"
-        "/mistakeee\n"
-        "/mistakequizee\n"
-        "/teachee <topic>\n"
-        "/vivaee <topic>\n"
-
-
-
-
-
-        "📄 *PDF*\n"
-        "/pdfsee\n\n"
-        "⏰ *Admin Schedule*\n"
-        "/scheduleee <topic> <count> HH:MM <timer>\n"
-        "/unscheduleee\n\n"
-        "🎵 /song — reply करें किसी Telegram audio पर, bot वही song फिर से भेज देगा।\n\n🌅 Features: Group/Private photo doubts, Voice Note audio replies, Winner speech.",
-        parse_mode="Markdown"
-    )
+    await update.message.reply_text(commands.HELP)
 
 async def quiz(update,context):
     args=list(context.args); topic,count,timer=parse_quiz_args(args)
-    if not topic:return await update.message.reply_text("उदाहरण: /quizee Biology 10 60")
+    if not topic:return await update.message.reply_text("उदाहरण: /quiz Biology 10 60")
     seen=[]
     for _ in range(count):
         if not await send_poll_logic(update,context,topic,"mcq",timer,seen):break
@@ -122,7 +88,7 @@ async def assertion_reason(update, context):
     args = list(context.args)
     topic, count, timer = parse_quiz_args(args)
     if not topic:
-        await update.message.reply_text("उदाहरण: /assertionee Genetics 5 60")
+        await update.message.reply_text("उदाहरण: /assertion Genetics 5 60")
         return
     seen=[]
     for _ in range(count):
@@ -207,16 +173,14 @@ async def winner_command(update, context):
         await update.message.reply_text("अभी कोई winner नहीं है.")
         return
 
-    lines = [f"{i}. {row['name']} — {row['total_score']} अंक" for i,row in enumerate(rows,1)]
-    await update.message.reply_text("🏆 इस चैट के विजेता • शाबाश!\n"+"\n".join(lines))
-
+    await winner.announce(update,context,rows)
 
 async def chat_command(update,context):
     q=" ".join(context.args).strip()
     number = classroom.requested(q)
     if number:
         return await classroom.explain(update,context,number)
-    if not q:return await update.message.reply_text("उदाहरण: /chatee mitochondria क्या है?")
+    if not q:return await update.message.reply_text("उदाहरण: /chat mitochondria क्या है?")
     try:await update.message.reply_text((await asyncio.to_thread(ask_gemini, context.application.bot_data["gemini_client"],f"NEET Biology tutor. हिंदी में उत्तर दें: {q}"))[:4000])
     except Exception:await update.message.reply_text("❌ Gemini अभी उपलब्ध नहीं है।")
 
@@ -258,13 +222,13 @@ async def mistake_quiz_command(update,context):
 
 async def teach_command(update,context):
     topic=" ".join(context.args).strip()
-    if not topic:return await update.message.reply_text("उदाहरण: /teachee Photosynthesis")
+    if not topic:return await update.message.reply_text("उदाहरण: /teach Photosynthesis")
     set_teach_session(update.effective_user.id,update.effective_chat.id,topic)
     await update.message.reply_text(f"🧠 *Teach-Back*\n\n{topic} को अपने शब्दों में समझाओ।",parse_mode="Markdown")
 
 async def viva_command(update,context):
     topic=" ".join(context.args).strip()
-    if not topic:return await update.message.reply_text("उदाहरण: /vivaee Human Reproduction")
+    if not topic:return await update.message.reply_text("उदाहरण: /viva Human Reproduction")
     q=await asyncio.to_thread(ask_gemini, context.application.bot_data["gemini_client"],f"{topic} पर एक NEET viva question हिंदी में दो.")
     set_viva_session(update.effective_user.id,update.effective_chat.id,topic,q)
     await update.message.reply_text(f"🎤 *Viva Q1*\n\n{q}",parse_mode="Markdown")
@@ -272,7 +236,7 @@ async def viva_command(update,context):
 async def eli10_command(update, context):
     topic=" ".join(context.args).strip()
     if not topic:
-        return await update.message.reply_text("उदाहरण: /eli10ee Photosynthesis")
+        return await update.message.reply_text("उदाहरण: /eli10 Photosynthesis")
     prompt=(
         "आप NEET Biology tutor हैं।\n"
         f"Topic: {topic}\n"
@@ -389,7 +353,7 @@ async def schedule_command(update,context):
         return
     parsed=parse_schedule_args(list(context.args))
     if not parsed:
-        await update.message.reply_text("❌ Format: /scheduleee Biology 10 17:00 60")
+        await update.message.reply_text("❌ Format: /schedule Biology 10 17:00 60")
         return
     topic,count,hour,minute,timer=parsed
     sid=save_schedule(update.effective_chat.id,update.effective_user.id,topic,count,hour,minute,timer)
@@ -432,29 +396,30 @@ async def pdfs_command(update,context):
     for row in rows:await context.bot.send_document(update.effective_chat.id,row["file_id"],caption=f"📄 {row['file_name']}")
 
 def register_handlers(app):
+    winner.install(app)
     classroom.install(app)
     study.install(app)
     setup_timers()
     app.add_handler(CommandHandler("timer", timer_command))
     hs=[
-      CommandHandler(["start","startee"],start_command),
-      CommandHandler(["help","helpee"],start_command),
-      CommandHandler("quizee",quiz),
-      CommandHandler("assertionee",assertion_reason),
-      CommandHandler("scoreee",score_command),
-      CommandHandler("resettee",reset_command),
-      CommandHandler("chatee",chat_command),
-      CommandHandler("audioee",audio_doubt_command),
-      CommandHandler("motivationee",motivation_command),
-      CommandHandler("winneree",winner_command),
-      CommandHandler("mistakeee",mistakes_command),
-      CommandHandler("mistakequizee",mistake_quiz_command),
-      CommandHandler("teachee",teach_command),
-      CommandHandler("vivaee",viva_command),
-      CommandHandler("eli10ee",eli10_command),
-      CommandHandler("pdfsee",pdfs_command),
-      CommandHandler("scheduleee",schedule_command),
-      CommandHandler("unscheduleee",unschedule_command),
+      CommandHandler("start",start_command),
+      CommandHandler("help",start_command),
+      CommandHandler("quiz",quiz),
+      CommandHandler("assertion",assertion_reason),
+      CommandHandler("score",score_command),
+      CommandHandler("reset",reset_command),
+      CommandHandler("chat",chat_command),
+      CommandHandler("audio",audio_doubt_command),
+      CommandHandler("motivation",motivation_command),
+      CommandHandler("winner",winner_command),
+      CommandHandler("mistake",mistakes_command),
+      CommandHandler("mistakequiz",mistake_quiz_command),
+      CommandHandler("teach",teach_command),
+      CommandHandler("viva",viva_command),
+      CommandHandler("eli10",eli10_command),
+      CommandHandler("pdfs",pdfs_command),
+      CommandHandler("schedule",schedule_command),
+      CommandHandler("unschedule",unschedule_command),
       CommandHandler("song",song_command)
     ]
     for h in hs:app.add_handler(h)
