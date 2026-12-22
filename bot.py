@@ -1,3 +1,5 @@
+import asyncio
+import study
 import os
 import re
 import logging
@@ -38,6 +40,7 @@ async def start_command(update, context):
         "/quizee Biology 10\n"
         "/assertionee Genetics 5 60\n\n"
         "🏆 *Scores*\n"
+        "/level • /attendance • /weekly\n/vip • /proquiz Genetics\n/daily on या /daily off (7 AM IST)\n"
         "/scoreee\n"
         "/leaderboardee\n"
         "/toptodayee\n"
@@ -87,7 +90,7 @@ async def send_poll_logic(update,context,topic,mode,timer=None,seen=None):
     user,chat=update.effective_user,update.effective_chat; save_user(user)
     try:
         if seen is None: seen=[]
-        data=create_question(context.application.bot_data["gemini_client"],topic,mode,seen)
+        data=await asyncio.to_thread(create_question, context.application.bot_data["gemini_client"],topic,mode,seen)
         q_text=data["question"] if mode=="mcq" else f"कथन (A): {data['assertion']}\n\nकारण (R): {data['reason']}"
         seen.append(q_text)
         kw={"chat_id":chat.id,"question":q_text[:300],"options":data["options"],"type":"quiz","is_anonymous":False,
@@ -95,6 +98,7 @@ async def send_poll_logic(update,context,topic,mode,timer=None,seen=None):
         if timer:kw["open_period"]=timer
         msg=await context.bot.send_poll(**kw)
         save_poll(msg.poll.id,chat.id,user.id,q_text,int(data["correct_option"]),data["explanation"])
+        return True
     except Exception as exc:
         logger.exception("Quiz/poll generation failed for topic=%s mode=%s", topic, mode)
         await update.message.reply_text(f"❌ प्रश्न नहीं बन पाया। Error: {str(exc)[:300]}")
@@ -121,7 +125,7 @@ async def reset_command(update,context):
 
 async def motivation_command(update, context):
     try:
-        answer = ask_gemini(
+        answer = await asyncio.to_thread(ask_gemini,
             context.application.bot_data["gemini_client"],
             "NEET aspirants के लिए एक छोटी, positive और powerful motivational line हिंदी में दें।"
         )
@@ -137,10 +141,10 @@ async def winner_command(update, context):
     if not rows:
         await update.message.reply_text("अभी कोई winner नहीं है.")
         return
-    
+
     names_str = ", ".join([row['name'] for row in rows])
     try:
-        welcome_speech = ask_gemini(
+        welcome_speech = await asyncio.to_thread(ask_gemini,
             context.application.bot_data["gemini_client"],
             f"NEET study group के top winners हैं: {names_str}. इनके लिए शानदार 2 lines की स्वागत और प्रशंसा भरी लाइनें हिंदी में लिखें।"
         )
@@ -162,25 +166,25 @@ async def today_command(update,context):
 async def chat_command(update,context):
     q=" ".join(context.args).strip()
     if not q:return await update.message.reply_text("उदाहरण: /chatee mitochondria क्या है?")
-    try:await update.message.reply_text(ask_gemini(context.application.bot_data["gemini_client"],f"NEET Biology tutor. हिंदी में उत्तर दें: {q}")[:4000])
+    try:await update.message.reply_text((await asyncio.to_thread(ask_gemini, context.application.bot_data["gemini_client"],f"NEET Biology tutor. हिंदी में उत्तर दें: {q}"))[:4000])
     except Exception:await update.message.reply_text("❌ Gemini अभी उपलब्ध नहीं है।")
 
 async def audio_doubt_command(update, context):
     q = " ".join(context.args).strip()
     if not q:
         return await update.message.reply_text("उदाहरण: /audio श्वसन तंत्र को समझाइए")
-    
+
     wait_msg = await update.message.reply_text("🎙️ Voice note तैयार हो रहा है...")
     try:
-        ans = ask_gemini(context.application.bot_data["gemini_client"], f"NEET Biology expert tutor. इस डाउट का बिल्कुल संक्षिप्त और आसान हिंदी में उत्तर दें (लगभग 3-4 वाक्य ताकि voice note स्पष्ट बने): {q}")
-        
+        ans = await asyncio.to_thread(ask_gemini, context.application.bot_data["gemini_client"], f"NEET Biology expert tutor. इस डाउट का बिल्कुल संक्षिप्त और आसान हिंदी में उत्तर दें (लगभग 3-4 वाक्य ताकि voice note स्पष्ट बने): {q}")
+
         tts = gTTS(text=ans, lang='hi')
         audio_path = "doubt_voice.mp3"
         tts.save(audio_path)
-        
+
         with open(audio_path, 'rb') as audio:
             await update.message.reply_voice(voice=audio, caption="🗣️ आपके डाउट का वॉइस नोट उत्तर")
-            
+
         await wait_msg.delete()
         if os.path.exists(audio_path):
             os.remove(audio_path)
@@ -198,7 +202,7 @@ async def mistake_quiz_command(update,context):
     rows=get_mistakes(update.effective_user.id,10)
     if not rows:return await update.message.reply_text("📕 पहले कुछ गलत answers होने चाहिए।")
     prompt="इन previous mistakes से 5 revision questions बनाओ:\n"+"\n".join(r["question"] for r in rows)
-    try:await update.message.reply_text(ask_gemini(context.application.bot_data["gemini_client"],prompt)[:4000])
+    try:await update.message.reply_text((await asyncio.to_thread(ask_gemini, context.application.bot_data["gemini_client"],prompt))[:4000])
     except Exception:await update.message.reply_text("❌ Mistake quiz अभी उपलब्ध नहीं है।")
 
 async def teach_command(update,context):
@@ -210,7 +214,7 @@ async def teach_command(update,context):
 async def viva_command(update,context):
     topic=" ".join(context.args).strip()
     if not topic:return await update.message.reply_text("उदाहरण: /vivaee Human Reproduction")
-    q=ask_gemini(context.application.bot_data["gemini_client"],f"{topic} पर एक NEET viva question हिंदी में दो.")
+    q=await asyncio.to_thread(ask_gemini, context.application.bot_data["gemini_client"],f"{topic} पर एक NEET viva question हिंदी में दो.")
     set_viva_session(update.effective_user.id,update.effective_chat.id,topic,q)
     await update.message.reply_text(f"🎤 *Viva Q1*\n\n{q}",parse_mode="Markdown")
 
@@ -226,7 +230,7 @@ async def eli10_command(update, context):
         "अंत में 3 छोटे revision points दो।"
     )
     try:
-        ans=ask_gemini(context.application.bot_data["gemini_client"],prompt)
+        ans=await asyncio.to_thread(ask_gemini, context.application.bot_data["gemini_client"],prompt)
         await update.message.reply_text(ans[:4000])
     except Exception:
         await update.message.reply_text("❌ अभी explanation नहीं बन पाई। कृपया दोबारा प्रयास करें।")
@@ -260,11 +264,11 @@ async def photo_message(update, context):
     photo = update.message.photo[-1]
     caption = update.message.caption or ""
     processing_msg = await update.message.reply_text("🔍 फोटो प्रोसेस हो रही है, कृपया प्रतीक्षा करें...")
-    
+
     try:
         file = await context.bot.get_file(photo.file_id)
         image_bytes = await file.download_as_bytearray()
-        answer = solve_image_doubt(context.application.bot_data["gemini_client"], bytes(image_bytes), caption)
+        answer = await asyncio.to_thread(solve_image_doubt, context.application.bot_data["gemini_client"], bytes(image_bytes), caption)
         await processing_msg.edit_text(answer[:4000], parse_mode="Markdown")
     except Exception as e:
         await processing_msg.edit_text("❌ फोटो से प्रश्न हल करने में असमर्थ। कृपया पुनः प्रयास करें।")
@@ -276,19 +280,19 @@ async def text_message(update,context):
     teach=get_teach_session(update.effective_user.id)
     if teach:
         try:
-            ans=ask_gemini(context.application.bot_data["gemini_client"],f"Topic: {teach['topic']}\nStudent explanation: {text}\nEvaluate correct/missing/wrong concepts in Hindi.")
+            ans=await asyncio.to_thread(ask_gemini, context.application.bot_data["gemini_client"],f"Topic: {teach['topic']}\nStudent explanation: {text}\nEvaluate correct/missing/wrong concepts in Hindi.")
             clear_teach_session(update.effective_user.id);await update.message.reply_text(ans[:4000])
         except Exception:await update.message.reply_text("❌ Teach-Back evaluation unavailable.")
         return
     viva=get_viva_session(update.effective_user.id)
     if viva:
         try:
-            ans=ask_gemini(context.application.bot_data["gemini_client"],f"Topic: {viva['topic']}\nQuestion: {viva['question']}\nStudent answer: {text}\nEvaluate then ask next question in Hindi.")
+            ans=await asyncio.to_thread(ask_gemini, context.application.bot_data["gemini_client"],f"Topic: {viva['topic']}\nQuestion: {viva['question']}\nStudent answer: {text}\nEvaluate then ask next question in Hindi.")
             set_viva_session(update.effective_user.id,update.effective_chat.id,viva["topic"],ans);await update.message.reply_text(ans[:4000])
         except Exception:await update.message.reply_text("❌ Viva evaluation unavailable.")
         return
     if not text.startswith("/"):
-        try:await update.message.reply_text(ask_gemini(context.application.bot_data["gemini_client"],f"NEET Biology tutor. हिंदी में: {text}")[:4000])
+        try:await update.message.reply_text((await asyncio.to_thread(ask_gemini, context.application.bot_data["gemini_client"],f"NEET Biology tutor. हिंदी में: {text}"))[:4000])
         except Exception:pass
 
 async def scheduled_quiz_job(context):
@@ -296,7 +300,7 @@ async def scheduled_quiz_job(context):
     seen=[]
     for _ in range(d["count"]):
         try:
-            q=create_question(context.application.bot_data["gemini_client"],d["topic"],"mcq",seen)
+            q=await asyncio.to_thread(create_question, context.application.bot_data["gemini_client"],d["topic"],"mcq",seen)
             seen.append(q["question"])
             kw={"chat_id":d["chat_id"],"question":q["question"][:300],"options":q["options"],"type":"quiz","is_anonymous":False,"correct_option_id":int(q["correct_option"]),"explanation":q["explanation"][:200]}
             if d["timer"]:kw["open_period"]=d["timer"]
@@ -305,9 +309,9 @@ async def scheduled_quiz_job(context):
 
 async def morning_motivation_job(context):
     try:
-        ans=ask_gemini(context.application.bot_data["gemini_client"],"NEET aspirants के लिए सुबह 2 lines का motivational message हिंदी में दो.")
+        ans=await asyncio.to_thread(ask_gemini, context.application.bot_data["gemini_client"],"NEET aspirants के लिए सुबह 2 lines का motivational message हिंदी में दो.")
     except Exception:ans="🔥 मेहनत जारी रखो—सफलता जरूर मिलेगी!"
-    await context.bot.send_message(context.job.data["chat_id"],f"🌅 *Good Morning!*\n\n{ans}",parse_mode="Markdown")
+    await context.bot.send_message(context.job.data["chat_id"],f"🌅 Good Morning!\n\n{ans[:3900]}")
 
 async def welcome_new_members(update,context):
     if not update.message or not update.message.new_chat_members:return
@@ -332,7 +336,7 @@ async def schedule_command(update,context):
     sid=save_schedule(update.effective_chat.id,update.effective_user.id,topic,count,hour,minute,timer)
     add_schedule_job(context.application,{"id":sid,"chat_id":update.effective_chat.id,"admin_id":update.effective_user.id,"topic":topic,"count":count,"question_count":count,"hour":hour,"minute":minute,"timer":timer,"timer_seconds":timer})
     # Keep one morning-motivation job per chat.
-    if not any(j.name == f"motivation_{update.effective_chat.id}" for j in context.application.job_queue.jobs()):
+    if study.morning_enabled(update.effective_chat.id) and not any(j.name == f"motivation_{update.effective_chat.id}" for j in context.application.job_queue.jobs()):
         add_motivation_job(context.application,update.effective_chat.id)
     await update.message.reply_text("✅ Daily schedule saved.",parse_mode="Markdown")
 
@@ -344,7 +348,7 @@ async def unschedule_command(update,context):
     for job in context.application.job_queue.jobs():
         if job.name and (
             (job.name.startswith("schedule_") and job.data.get("chat_id")==update.effective_chat.id)
-            or job.name == f"motivation_{update.effective_chat.id}"
+            or (job.name == f"motivation_{update.effective_chat.id}" and not study.morning_enabled(update.effective_chat.id, False))
         ):
             job.schedule_removal()
     await update.message.reply_text("✅ Daily schedule removed.")
@@ -353,7 +357,8 @@ def restore_schedules(app):
     rows=get_schedules()
     for row in rows:
         add_schedule_job(app,row)
-    for chat_id in {row["chat_id"] for row in rows}:
+    chats = {row["chat_id"] for row in rows if study.morning_enabled(row["chat_id"])}
+    for chat_id in chats | {r[0] for r in study.run("SELECT chat FROM morning WHERE enabled=1")}:
         add_motivation_job(app,chat_id)
 
 async def pdf_upload(update,context):
@@ -368,6 +373,7 @@ async def pdfs_command(update,context):
     for row in rows:await context.bot.send_document(update.effective_chat.id,row["file_id"],caption=f"📄 {row['file_name']}")
 
 def register_handlers(app):
+    study.install(app)
     hs=[
       CommandHandler(["start","startee"],start_command),
       CommandHandler(["help","helpee"],start_command),

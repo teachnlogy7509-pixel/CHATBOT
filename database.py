@@ -1,3 +1,4 @@
+from zoneinfo import ZoneInfo
 import sqlite3
 from datetime import datetime, timezone
 from config import DB_FILE
@@ -85,7 +86,7 @@ def save_user(user):
     c.commit(); c.close()
 
 def update_score(user, points, was_correct):
-    save_user(user); c=database(); today=datetime.now(timezone.utc).date().isoformat()
+    save_user(user); c=database(); today=datetime.now(ZoneInfo("Asia/Kolkata")).date().isoformat()
     row=c.execute("SELECT streak,last_study_date,xp FROM users WHERE user_id=?",(user.id,)).fetchone()
     streak=(row["streak"] if row else 0)
     last=(row["last_study_date"] if row else None)
@@ -156,7 +157,7 @@ def get_top_users(limit=10):
 
 def get_today_top(limit=10):
     c=database()
-    today=datetime.now(timezone.utc).date().isoformat()
+    today=datetime.now(ZoneInfo("Asia/Kolkata")).date().isoformat()
     rows=c.execute("""SELECT u.name, d.score AS total_score, d.correct, d.attempted,
       u.streak, u.xp
       FROM daily_scores d JOIN users u ON u.user_id=d.user_id
